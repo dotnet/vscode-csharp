@@ -176,14 +176,18 @@ export class BaseVsDbgConfigurationProvider implements vscode.DebugConfiguration
 
             // TODO: temporary - remove before merging. Connects to a locally running
             // Concord debug adapter (debugServer) instead of spawning the packaged one.
-            debugConfiguration.debugServer = 4711;
+            debugConfiguration.debugServer ??= 4711;
 
             const debuggerOptions =
                 debugConfiguration.type === 'coreclr_wasm'
                     ? debugConfiguration.coreClrMobileDebuggerOptions
                     : debugConfiguration.monoDebuggerOptions;
 
-            if (folder && debuggerOptions.assetsPath == null) {
+            if (
+                folder &&
+                debuggerOptions.assetsPath == null &&
+                process.env.WASMDBG_TRANSPORT_SCENARIO !== 'historical-sidecar'
+            ) {
                 const csharpDevKitExtension = getCSharpDevKit();
                 if (csharpDevKitExtension === undefined) {
                     const result = await this.getNet9WasmAssetsPathAndProgram(folder);
@@ -204,6 +208,11 @@ export class BaseVsDbgConfigurationProvider implements vscode.DebugConfiguration
                 if (debugConfiguration.program == null) {
                     return undefined;
                 }
+            }
+            if (folder && process.env.WASMDBG_TRANSPORT_SCENARIO === 'historical-sidecar') {
+                const debugOutput = vscode.Uri.joinPath(folder.uri, 'bin', 'Debug', 'net11.0');
+                debuggerOptions.assetsPath = `${debugOutput.fsPath}\\`;
+                debugConfiguration.program = vscode.Uri.joinPath(debugOutput, 'SampleWasmCoreClr.dll').fsPath;
             }
         }
         return debugConfiguration;

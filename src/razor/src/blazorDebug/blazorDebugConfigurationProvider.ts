@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { promises, readFileSync, existsSync, statSync } from 'fs';
+import { createWriteStream, promises, readFileSync, existsSync, statSync } from 'fs';
 import { join } from 'path';
 import { fileURLToPath } from 'url';
 import { randomBytes } from 'crypto';
@@ -90,7 +90,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         'Run and Debug: auto-detection found {0} for a launch browser'
     );
     private static readonly edgeBrowserType: string = 'msedge';
-    private static readonly chromeBrowserType: string = 'chrome';
+    private static readonly chromeBrowserType: string = 'pwa-chrome';
     private static readonly pidsByUrl = new Map<string, number | undefined>();
     private static readonly vsWebAssemblyBridgeOutputChannel = vscode.window.createOutputChannel('VsWebAssemblyBridge');
 
@@ -568,13 +568,14 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
         const cwd = configuration.cwd || '${workspaceFolder}';
         const args = configuration.hosted ? [] : ['run'];
+        const benchmarkDebugServer = Number(process.env.WASMDBG_DAP_SERVER_PORT ?? '4711');
         const app: vscode.DebugConfiguration = {
             name: MANAGED_DEBUG_NAME,
             type: useCoreClr ? 'coreclr_wasm' : 'monovsdbg_wasm',
             request: 'launch',
             // TODO: temporary - remove before merging. Connects to a locally running
             // Concord debug adapter (debugServer) instead of spawning the packaged one.
-            debugServer: 4711,
+            debugServer: benchmarkDebugServer,
             args,
             cwd,
             cascadeTerminateToConfigurations: [ONLY_JS_DEBUG_NAME, SERVER_APP_NAME, JS_DEBUG_NAME],
@@ -803,6 +804,10 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         useCoreClr: boolean
     ): Promise<[string, number, number]> {
         const dotnetPath = await BlazorDebugConfigurationProvider.acquireDotnetPath();
+        const historicalRelay =
+            useCoreClr && process.env.WASMDBG_TRANSPORT_SCENARIO === 'historical-sidecar'
+                ? await BlazorDebugConfigurationProvider.createHistoricalSidecarRelay()
+                : undefined;
         const devToolsUrl = `http://localhost:0`; // Browser debugging port address
         const spawnedProxyArgs = [
             `${BlazorDebugConfigurationProvider.getWebAssemblyWebBridgePath()}`,
@@ -813,7 +818,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             '--UseCoreClr',
             useCoreClr ? 'true' : 'false',
             '--iCorDebugPort',
-            '-1',
+            `${historicalRelay?.proxyPort ?? -1}`,
             '--OwnerPid',
             `${process.pid}`,
         ];
@@ -834,6 +839,8 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         let proxyBrowserPort = -1;
         let newUri = '';
         const spawnedProxy = cp.spawn(dotnetPath, spawnedProxyArgs, cpOptions);
+        const rawOutputPath = process.env.WASMDBG_PROXY_RAW_OUTPUT;
+        const rawOutput = rawOutputPath ? createWriteStream(rawOutputPath, { flags: 'a' }) : undefined;
         const eventEmmiter = new EventEmitter();
         spawnedProxy.on('error', (err) => {
             BlazorDebugConfigurationProvider.vsWebAssemblyBridgeOutputChannel.appendLine(
@@ -842,6 +849,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             eventEmmiter.emit('vsWebAssemblyReady');
         });
         spawnedProxy.on('close', (code) => {
+            rawOutput?.end();
             if (newUri === '') {
                 BlazorDebugConfigurationProvider.vsWebAssemblyBridgeOutputChannel.appendLine(
                     `Proxy process exited with code ${code} before it was ready`
@@ -851,6 +859,9 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         });
         function handleData(stream: NodeJS.ReadableStream) {
             stream.on('data', (chunk) => {
+                if (rawOutputPath) {
+                    rawOutput?.write(chunk);
+                }
                 BlazorDebugConfigurationProvider.vsWebAssemblyBridgeOutputChannel.appendLine(chunk.toString());
                 if (newUri != '') {
                     return;
@@ -901,7 +912,79 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         handleData(spawnedProxy.stdout);
         handleData(spawnedProxy.stderr);
         await new Promise((resolve) => eventEmmiter.once('vsWebAssemblyReady', resolve));
-        return [newUri, proxyICorDebugPort, proxyBrowserPort];
+        await historicalRelay?.releaseTargetPort();
+        return [newUri, historicalRelay?.targetPort ?? proxyICorDebugPort, proxyBrowserPort];
+    }
+
+    private static async createHistoricalSidecarRelay(): Promise<{
+        proxyPort: number;
+        targetPort: number;
+        releaseTargetPort: () => Promise<void>;
+    }> {
+        const targetReservation = net.createServer();
+        await new Promise<void>((resolve, reject) => {
+            targetReservation.once('error', reject);
+            targetReservation.listen(0, '127.0.0.1', () => {
+                targetReservation.off('error', reject);
+                resolve();
+            });
+        });
+        const targetAddress = targetReservation.address();
+        if (targetAddress === null || typeof targetAddress === 'string') {
+            targetReservation.close();
+            throw new Error('Failed to reserve the historical Sidecar target port.');
+        }
+        const targetPort = targetAddress.port;
+        let targetReleased = false;
+        let connectPendingTarget: (() => void) | undefined;
+        const relay = net.createServer((proxySocket) => {
+            relay.close();
+            proxySocket.pause();
+
+            connectPendingTarget = () => {
+                if (proxySocket.destroyed) {
+                    return;
+                }
+
+                const targetSocket = net.createConnection({ host: '127.0.0.1', port: targetPort });
+                targetSocket.once('connect', () => {
+                    proxySocket.pipe(targetSocket);
+                    targetSocket.pipe(proxySocket);
+                    proxySocket.resume();
+                });
+                targetSocket.once('error', () => {
+                    targetSocket.destroy();
+                    setTimeout(connectPendingTarget!, 25);
+                });
+            };
+
+            if (targetReleased) {
+                connectPendingTarget();
+            }
+        });
+        await new Promise<void>((resolve, reject) => {
+            relay.once('error', reject);
+            relay.listen(0, '127.0.0.1', () => {
+                relay.off('error', reject);
+                resolve();
+            });
+        });
+        const address = relay.address();
+        if (address === null || typeof address === 'string') {
+            relay.close();
+            throw new Error('Failed to allocate the historical Sidecar relay port.');
+        }
+        return {
+            proxyPort: address.port,
+            targetPort,
+            releaseTargetPort: async () => {
+                await new Promise<void>((resolve, reject) =>
+                    targetReservation.close((error) => (error ? reject(error) : resolve()))
+                );
+                targetReleased = true;
+                connectPendingTarget?.();
+            },
+        };
     }
 
     /**
