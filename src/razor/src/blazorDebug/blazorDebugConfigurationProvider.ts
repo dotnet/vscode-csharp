@@ -532,7 +532,13 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         let portICorDebug = -1;
         let portBrowserDebug: number;
         let nativeBridgeReadiness: ManagedBrowserDebugConfiguration['nativeBridgeReadiness'];
-        let remoteBrowserBridge: vscode.DebugConfiguration['remoteBrowserBridge'];
+        let nativeBrowserDebuggerOptions:
+            | {
+                  token: string;
+                  appUrl: string;
+                  targetId?: string;
+              }
+            | undefined;
         let localMetadataPreloadToken: string | undefined;
 
         if (useNativeBridge) {
@@ -540,9 +546,8 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                 nativeBridge.browserPort ?? (await BlazorDebugConfigurationProvider.findAvailableBrowserPort());
             BlazorDebugConfigurationProvider.validateBrowserPort(portBrowserDebug);
             const token = randomBytes(24).toString('hex');
-            remoteBrowserBridge = {
+            nativeBrowserDebuggerOptions = {
                 token,
-                browserPort: portBrowserDebug,
                 appUrl: configuration.url || url,
                 ...(nativeBridge.targetId !== undefined ? { targetId: nativeBridge.targetId } : {}),
             };
@@ -574,7 +579,6 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             cwd,
             cascadeTerminateToConfigurations: [ONLY_JS_DEBUG_NAME, SERVER_APP_NAME, JS_DEBUG_NAME],
             ...configuration.dotNetConfig,
-            ...(remoteBrowserBridge ? { remoteBrowserBridge } : {}),
             ...(localMetadataPreloadToken ? { localMetadataPreloadToken } : {}),
         };
 
@@ -588,6 +592,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             app.coreClrMobileDebuggerOptions = {
                 ...app.coreClrMobileDebuggerOptions,
                 ...debuggerOptions,
+                ...nativeBrowserDebuggerOptions,
             };
             if (typeof app.program === 'string') {
                 const symbolOptions = app.symbolOptions ?? {};
@@ -661,12 +666,12 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
             disposables.push(
                 this.vscodeType.debug.onDidStartDebugSession((session) => {
-                    if (session.configuration.remoteBrowserBridge?.token === bridgeToken) {
+                    if (session.configuration.coreClrMobileDebuggerOptions?.token === bridgeToken) {
                         managedSession = session;
                     }
                 }),
                 this.vscodeType.debug.onDidTerminateDebugSession((session) => {
-                    if (session.configuration.remoteBrowserBridge?.token === bridgeToken) {
+                    if (session.configuration.coreClrMobileDebuggerOptions?.token === bridgeToken) {
                         finish(
                             new Error('The managed WebAssembly debug session ended before native bridge readiness.')
                         );

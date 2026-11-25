@@ -128,13 +128,13 @@ describe('Browser debug configuration', () => {
     test('native bridge starts Concord before js-debug and never launches BrowserDebugHost', async () => {
         let managedConfiguration: vscode.DebugConfiguration | undefined;
         jest.mocked(vscode.debug.startDebugging).mockImplementation(async (_folder, configuration) => {
-            if (typeof configuration !== 'string' && configuration.remoteBrowserBridge) {
+            if (typeof configuration !== 'string' && configuration.coreClrMobileDebuggerOptions?.token) {
                 managedConfiguration = configuration;
                 queueMicrotask(() => {
                     publishNativeBridgeEvent(
                         'dotnet/browserBridgeReady',
                         {
-                            token: configuration.remoteBrowserBridge.token,
+                            token: configuration.coreClrMobileDebuggerOptions.token,
                             success: true,
                             browserPort: 6200,
                             inspectUri: 'ws://127.0.0.1:6300/{browserInspectUriPath}',
@@ -155,22 +155,21 @@ describe('Browser debug configuration', () => {
             cwd: workspacePath,
             browser: 'chrome',
             url: 'http://localhost:5000',
-            nativeBrowserBridge: { enabled: true, browserPort: 6200 },
+            nativeBrowserBridge: { enabled: true, browserPort: 6200, targetId: 'target-1' },
             dotNetConfig: { program, coreClrMobileDebuggerOptions: { assetsPath } },
         });
 
         expect(cp.spawn).not.toHaveBeenCalled();
-        expect(managedConfiguration?.remoteBrowserBridge).toEqual({
-            token: expect.any(String),
-            browserPort: 6200,
-            appUrl: 'http://localhost:5000',
-        });
+        expect(managedConfiguration?.remoteBrowserBridge).toBeUndefined();
         expect(managedConfiguration?.coreClrMobileDebuggerOptions).toEqual({
             assetsPath,
             ip: '127.0.0.1',
             port: 6200,
             platform: 'browser;x64',
             isServer: false,
+            token: expect.any(String),
+            appUrl: 'http://localhost:5000',
+            targetId: 'target-1',
         });
         expect(browser).toMatchObject({
             type: 'chrome',
@@ -184,13 +183,13 @@ describe('Browser debug configuration', () => {
         let managedConfiguration: vscode.DebugConfiguration | undefined;
         let publishMetadata: (() => void) | undefined;
         jest.mocked(vscode.debug.startDebugging).mockImplementation(async (_folder, configuration) => {
-            if (typeof configuration !== 'string' && configuration.remoteBrowserBridge) {
+            if (typeof configuration !== 'string' && configuration.coreClrMobileDebuggerOptions?.token) {
                 managedConfiguration = configuration;
                 queueMicrotask(() => {
                     publishNativeBridgeEvent(
                         'dotnet/browserBridgeReady',
                         {
-                            token: configuration.remoteBrowserBridge.token,
+                            token: configuration.coreClrMobileDebuggerOptions.token,
                             success: true,
                             browserPort: 6201,
                             inspectUri: 'ws://127.0.0.1:6301/{browserInspectUriPath}',
@@ -242,12 +241,12 @@ describe('Browser debug configuration', () => {
 
     test('native bridge failure is propagated without managed fallback', async () => {
         jest.mocked(vscode.debug.startDebugging).mockImplementation(async (_folder, configuration) => {
-            if (typeof configuration !== 'string' && configuration.remoteBrowserBridge) {
+            if (typeof configuration !== 'string' && configuration.coreClrMobileDebuggerOptions?.token) {
                 queueMicrotask(() => {
                     publishNativeBridgeEvent(
                         'dotnet/browserBridgeReady',
                         {
-                            token: configuration.remoteBrowserBridge.token,
+                            token: configuration.coreClrMobileDebuggerOptions.token,
                             success: false,
                             error: 'native preparation failed',
                         },
