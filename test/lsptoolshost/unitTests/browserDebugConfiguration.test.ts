@@ -78,6 +78,10 @@ describe('Browser debug configuration', () => {
         error: jest.fn(),
     };
     let workspaceProvider: BaseVsDbgConfigurationProvider;
+    const remoteBrowserBridge = {
+        relayPort: 6100,
+        browserPort: 6002,
+    };
 
     beforeEach(() => {
         jest.clearAllMocks();
@@ -103,7 +107,8 @@ describe('Browser debug configuration', () => {
             url: 'http://localhost:5000',
             dotNetConfig,
         });
-        const managed = jest.mocked(vscode.debug.startDebugging).mock.calls[0]?.[1];
+        const managedArg = jest.mocked(vscode.debug.startDebugging).mock.calls[0]?.[1];
+        const managed = typeof managedArg === 'object' ? managedArg : undefined;
         if (typeof managed !== 'object') {
             throw new Error('Blazor did not start a managed debug configuration.');
         }
@@ -172,7 +177,7 @@ describe('Browser debug configuration', () => {
             targetId: 'target-1',
         });
         expect(browser).toMatchObject({
-            type: 'chrome',
+            type: 'pwa-chrome',
             port: 6200,
             inspectUri: 'ws://127.0.0.1:6300/{browserInspectUriPath}',
         });
@@ -410,12 +415,50 @@ describe('Browser debug configuration', () => {
         expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
             ...callerOptions,
             ip: '127.0.0.1',
-            port: 6001,
+            port: 6002,
             platform: 'browser;x64',
-            isServer: true,
+            isServer: false,
+            appUrl: 'http://localhost:5000',
+            remoteBrowserBridge: expect.objectContaining({
+                browserPort: 6002,
+            }),
         });
         expect(workspaceProvider.getNet9WasmAssetsPathAndProgram).not.toHaveBeenCalled();
         expect(callerOptions.platform).toBe('android');
+    });
+
+    test('CoreCLR launch selects a relay port and gives js-debug its deterministic inspect URI', async () => {
+        const provider = new BlazorDebugConfigurationProvider(logger, vscode);
+        const browser = await provider.resolveDebugConfiguration(undefined, {
+            name: 'Browser App',
+            type: 'blazorwasm',
+            request: 'attach',
+            projectPath: path.join(workspacePath, 'App.csproj'),
+            cwd: workspacePath,
+            browser: 'chrome',
+            url: 'http://localhost:5000',
+            browserConfig: { targetId: 'page-1' },
+        });
+        const managedArg = jest.mocked(vscode.debug.startDebugging).mock.calls[0]?.[1];
+        const managed = typeof managedArg === 'object' ? managedArg : undefined;
+        const bridge = managed?.coreClrMobileDebuggerOptions?.remoteBrowserBridge;
+        const relayPort = bridge?.relayPort;
+
+        expect(Number.isInteger(relayPort)).toBe(true);
+        expect(relayPort).toBeGreaterThanOrEqual(1);
+        expect(relayPort).toBeLessThanOrEqual(65535);
+        expect(managed?.remoteBrowserBridge).toBeUndefined();
+        expect(managed?.coreClrMobileDebuggerOptions?.appUrl).toBe('http://localhost:5000');
+        expect(bridge).toEqual({
+            relayPort,
+            browserPort: 6002,
+            targetId: 'page-1',
+        });
+        expect(relayPort).not.toBe(6002);
+        expect(managed?.coreClrMobileDebuggerOptions?.port).toBe(bridge?.browserPort);
+        expect(managed?.coreClrMobileDebuggerOptions?.isServer).toBe(false);
+        expect(browser?.inspectUri).toBe(`ws://127.0.0.1:${relayPort}/ws-proxy?browser={browserInspectUri}`);
+        expect(browser?.port).toBe(6002);
     });
 
     test('Blazor infers missing assets and program for the generated browser;x64 child', async () => {
@@ -427,9 +470,13 @@ describe('Browser debug configuration', () => {
 
         expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
             ip: '127.0.0.1',
-            port: 6001,
+            port: 6002,
             platform: 'browser;x64',
-            isServer: true,
+            isServer: false,
+            appUrl: 'http://localhost:5000',
+            remoteBrowserBridge: expect.objectContaining({
+                browserPort: 6002,
+            }),
             assetsPath: path.dirname(program),
         });
         expect(resolved?.program).toBe(program);
@@ -443,16 +490,39 @@ describe('Browser debug configuration', () => {
                 name: 'Direct CoreCLR',
                 type: 'coreclr_wasm',
                 request: 'launch',
-                coreClrMobileDebuggerOptions: { platform },
+                coreClrMobileDebuggerOptions: { platform, remoteBrowserBridge },
             };
             const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
                 folder,
                 configuration
             );
 
-            expect(resolved?.coreClrMobileDebuggerOptions).toEqual({ platform, assetsPath: path.dirname(program) });
+            expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
+                platform,
+                remoteBrowserBridge,
+                assetsPath: path.dirname(program),
+            });
             expect(resolved?.program).toBe(program);
             expect(resolved?.debugServer).toBe(4711);
+        }
+    );
+
+    test.each([undefined, 0, 65536, 1.5, '6100'])(
+        'Direct CoreCLR browser configuration rejects invalid relay port %s',
+        async (relayPort) => {
+            const configuration: vscode.DebugConfiguration = {
+                name: 'Direct CoreCLR',
+                type: 'coreclr_wasm',
+                request: 'launch',
+                coreClrMobileDebuggerOptions: {
+                    platform: 'browser;x64',
+                    remoteBrowserBridge: relayPort === undefined ? undefined : { ...remoteBrowserBridge, relayPort },
+                },
+            };
+
+            await expect(
+                workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(folder, configuration)
+            ).rejects.toThrow('coreClrMobileDebuggerOptions.remoteBrowserBridge.relayPort');
         }
     );
 
@@ -462,7 +532,7 @@ describe('Browser debug configuration', () => {
             type: 'coreclr_wasm',
             request: 'launch',
             program,
-            coreClrMobileDebuggerOptions: { platform: 'browser;x64', assetsPath },
+            coreClrMobileDebuggerOptions: { platform: 'browser;x64', assetsPath, remoteBrowserBridge },
         };
         const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
             folder,
@@ -502,7 +572,7 @@ describe('Browser debug configuration', () => {
                 type: 'monovsdbg_wasm',
                 request: 'launch',
                 program,
-                monoDebuggerOptions: { platform, assetsPath },
+                monoDebuggerOptions: { platform, assetsPath, remoteBrowserBridge },
             };
             const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
                 folder,
@@ -511,7 +581,11 @@ describe('Browser debug configuration', () => {
 
             expect(resolved?.type).toBe('coreclr_wasm');
             expect(resolved?.monoDebuggerOptions).toBeUndefined();
-            expect(resolved?.coreClrMobileDebuggerOptions).toEqual({ platform: 'browser;x64', assetsPath });
+            expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
+                platform: 'browser;x64',
+                assetsPath,
+                remoteBrowserBridge,
+            });
         }
     );
 

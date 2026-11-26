@@ -44,6 +44,17 @@ interface ProjectDebugTargetFrameworkInfo {
     availableTargetFrameworks: FrameworkInfo[];
 }
 
+interface RemoteBrowserBridgeConfiguration {
+    relayPort: number;
+    browserPort: number;
+    targetId?: string;
+}
+
+interface ReservedLoopbackPort {
+    port: number;
+    release(): Promise<void>;
+}
+
 interface FrameworkInfo {
     framework: string;
     displayName: string;
@@ -70,6 +81,7 @@ interface ManagedBrowserDebugConfiguration {
     inspectUri: string;
     portBrowserDebug: number;
     nativeBridgeReadiness?: Promise<{ inspectUri: string; browserPort: number }>;
+    releaseRelayPort?: () => Promise<void>;
 }
 
 const targetFrameworkServiceDescriptor: ServiceRpcDescriptor = Object.freeze(
@@ -387,6 +399,15 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                 const ready = await Promise.race([managedDebugConfiguration.nativeBridgeReadiness, startResult]);
                 inspectUri = ready.inspectUri;
                 portBrowserDebug = ready.browserPort;
+            } else if (managedDebugConfiguration.releaseRelayPort) {
+                await managedDebugConfiguration.releaseRelayPort();
+                void startManagedDebugging().catch((error) => {
+                    this.logger.error(
+                        '[DEBUGGER] Error when launching Blazor managed debug configuration: ',
+                        error as Error
+                    );
+                });
+                inspectUri = managedDebugConfiguration.inspectUri;
             } else if (managedDebugConfiguration.app.type === 'coreclr_wasm') {
                 void startManagedDebugging().catch((error) => {
                     this.logger.error(
@@ -540,6 +561,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
               }
             | undefined;
         let localMetadataPreloadToken: string | undefined;
+        let relayPort: ReservedLoopbackPort | undefined;
 
         if (useNativeBridge) {
             portBrowserDebug =
@@ -564,6 +586,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         } else {
             [inspectUriRet, portICorDebug, portBrowserDebug] =
                 await BlazorDebugConfigurationProvider.launchVsWebAssemblyBridge(configuration.url || url, useCoreClr);
+            relayPort = useCoreClr ? await BlazorDebugConfigurationProvider.reserveLoopbackPort() : undefined;
         }
 
         const cwd = configuration.cwd || '${workspaceFolder}';
@@ -583,17 +606,38 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             ...(localMetadataPreloadToken ? { localMetadataPreloadToken } : {}),
         };
 
+        let inspectUri = inspectUriRet;
         const debuggerOptions = {
             ip: '127.0.0.1',
-            port: useNativeBridge ? portBrowserDebug : portICorDebug,
+            port: useCoreClr ? portBrowserDebug : portICorDebug,
             platform: useCoreClr ? 'browser;x64' : 'browser',
-            isServer: !useNativeBridge,
+            isServer: !useCoreClr,
         };
         if (useCoreClr) {
+            const configuredOptions = configuration.dotNetConfig?.coreClrMobileDebuggerOptions;
+            const configuredBridge = configuredOptions?.remoteBrowserBridge as
+                Partial<RemoteBrowserBridgeConfiguration> | undefined;
+            const targetId =
+                configuredBridge?.targetId ??
+                (configuration.browserConfig?.targetId as string | undefined) ??
+                (configuration.targetId as string | undefined);
+            if (relayPort) {
+                inspectUri = `ws://127.0.0.1:${relayPort.port}/ws-proxy?browser={browserInspectUri}`;
+            }
             app.coreClrMobileDebuggerOptions = {
                 ...app.coreClrMobileDebuggerOptions,
                 ...debuggerOptions,
                 ...nativeBrowserDebuggerOptions,
+                ...(relayPort
+                    ? {
+                          appUrl: configuration.url || url,
+                          remoteBrowserBridge: {
+                              relayPort: relayPort.port,
+                              browserPort: portBrowserDebug,
+                              ...(targetId ? { targetId } : {}),
+                          } satisfies RemoteBrowserBridgeConfiguration,
+                      }
+                    : {}),
             };
             if (typeof app.program === 'string') {
                 const symbolOptions = app.symbolOptions ?? {};
@@ -613,7 +657,13 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             )}`
         );
 
-        return { app, inspectUri: inspectUriRet, portBrowserDebug, nativeBridgeReadiness };
+        return {
+            app,
+            inspectUri,
+            portBrowserDebug,
+            nativeBridgeReadiness,
+            releaseRelayPort: relayPort === undefined ? undefined : async () => relayPort.release(),
+        };
     }
 
     private async waitForNativeBrowserBridge(
@@ -750,6 +800,36 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         });
     }
 
+    private static async reserveLoopbackPort(): Promise<ReservedLoopbackPort> {
+        const reservation = net.createServer();
+        await new Promise<void>((resolve, reject) => {
+            reservation.once('error', reject);
+            reservation.listen(0, '127.0.0.1', () => {
+                reservation.off('error', reject);
+                resolve();
+            });
+        });
+        const address = reservation.address();
+        if (address === null || typeof address === 'string' || address.port < 1 || address.port > 65535) {
+            reservation.close();
+            throw new Error('Failed to reserve a valid loopback relay port.');
+        }
+
+        let released = false;
+        return {
+            port: address.port,
+            release: async () => {
+                if (released) {
+                    return;
+                }
+                released = true;
+                await new Promise<void>((resolve, reject) =>
+                    reservation.close((error) => (error ? reject(error) : resolve()))
+                );
+            },
+        };
+    }
+
     /**
      * Acquires the dotnet runtime path from the .NET Runtime extension,
      * falling back to the global dotnet if the extension is unavailable.
@@ -804,10 +884,6 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         useCoreClr: boolean
     ): Promise<[string, number, number]> {
         const dotnetPath = await BlazorDebugConfigurationProvider.acquireDotnetPath();
-        const historicalRelay =
-            useCoreClr && process.env.WASMDBG_TRANSPORT_SCENARIO === 'historical-sidecar'
-                ? await BlazorDebugConfigurationProvider.createHistoricalSidecarRelay()
-                : undefined;
         const devToolsUrl = `http://localhost:0`; // Browser debugging port address
         const spawnedProxyArgs = [
             `${BlazorDebugConfigurationProvider.getWebAssemblyWebBridgePath()}`,
@@ -818,7 +894,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             '--UseCoreClr',
             useCoreClr ? 'true' : 'false',
             '--iCorDebugPort',
-            `${historicalRelay?.proxyPort ?? -1}`,
+            '-1',
             '--OwnerPid',
             `${process.pid}`,
         ];
@@ -912,79 +988,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         handleData(spawnedProxy.stdout);
         handleData(spawnedProxy.stderr);
         await new Promise((resolve) => eventEmmiter.once('vsWebAssemblyReady', resolve));
-        await historicalRelay?.releaseTargetPort();
-        return [newUri, historicalRelay?.targetPort ?? proxyICorDebugPort, proxyBrowserPort];
-    }
-
-    private static async createHistoricalSidecarRelay(): Promise<{
-        proxyPort: number;
-        targetPort: number;
-        releaseTargetPort: () => Promise<void>;
-    }> {
-        const targetReservation = net.createServer();
-        await new Promise<void>((resolve, reject) => {
-            targetReservation.once('error', reject);
-            targetReservation.listen(0, '127.0.0.1', () => {
-                targetReservation.off('error', reject);
-                resolve();
-            });
-        });
-        const targetAddress = targetReservation.address();
-        if (targetAddress === null || typeof targetAddress === 'string') {
-            targetReservation.close();
-            throw new Error('Failed to reserve the historical Sidecar target port.');
-        }
-        const targetPort = targetAddress.port;
-        let targetReleased = false;
-        let connectPendingTarget: (() => void) | undefined;
-        const relay = net.createServer((proxySocket) => {
-            relay.close();
-            proxySocket.pause();
-
-            connectPendingTarget = () => {
-                if (proxySocket.destroyed) {
-                    return;
-                }
-
-                const targetSocket = net.createConnection({ host: '127.0.0.1', port: targetPort });
-                targetSocket.once('connect', () => {
-                    proxySocket.pipe(targetSocket);
-                    targetSocket.pipe(proxySocket);
-                    proxySocket.resume();
-                });
-                targetSocket.once('error', () => {
-                    targetSocket.destroy();
-                    setTimeout(connectPendingTarget!, 25);
-                });
-            };
-
-            if (targetReleased) {
-                connectPendingTarget();
-            }
-        });
-        await new Promise<void>((resolve, reject) => {
-            relay.once('error', reject);
-            relay.listen(0, '127.0.0.1', () => {
-                relay.off('error', reject);
-                resolve();
-            });
-        });
-        const address = relay.address();
-        if (address === null || typeof address === 'string') {
-            relay.close();
-            throw new Error('Failed to allocate the historical Sidecar relay port.');
-        }
-        return {
-            proxyPort: address.port,
-            targetPort,
-            releaseTargetPort: async () => {
-                await new Promise<void>((resolve, reject) =>
-                    targetReservation.close((error) => (error ? reject(error) : resolve()))
-                );
-                targetReleased = true;
-                connectPendingTarget?.();
-            },
-        };
+        return [newUri, proxyICorDebugPort, proxyBrowserPort];
     }
 
     /**

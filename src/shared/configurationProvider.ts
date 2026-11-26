@@ -183,11 +183,16 @@ export class BaseVsDbgConfigurationProvider implements vscode.DebugConfiguration
                     ? debugConfiguration.coreClrMobileDebuggerOptions
                     : debugConfiguration.monoDebuggerOptions;
 
-            if (
-                folder &&
-                debuggerOptions.assetsPath == null &&
-                process.env.WASMDBG_TRANSPORT_SCENARIO !== 'historical-sidecar'
-            ) {
+            if (debugConfiguration.type === 'coreclr_wasm') {
+                const relayPort = debuggerOptions.remoteBrowserBridge?.relayPort;
+                if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535) {
+                    throw new Error(
+                        'CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.remoteBrowserBridge.relayPort to be an integer from 1 through 65535.'
+                    );
+                }
+            }
+
+            if (folder && debuggerOptions.assetsPath == null) {
                 const csharpDevKitExtension = getCSharpDevKit();
                 if (csharpDevKitExtension === undefined) {
                     const result = await this.getNet9WasmAssetsPathAndProgram(folder);
@@ -208,11 +213,6 @@ export class BaseVsDbgConfigurationProvider implements vscode.DebugConfiguration
                 if (debugConfiguration.program == null) {
                     return undefined;
                 }
-            }
-            if (folder && process.env.WASMDBG_TRANSPORT_SCENARIO === 'historical-sidecar') {
-                const debugOutput = vscode.Uri.joinPath(folder.uri, 'bin', 'Debug', 'net11.0');
-                debuggerOptions.assetsPath = `${debugOutput.fsPath}\\`;
-                debugConfiguration.program = vscode.Uri.joinPath(debugOutput, 'SampleWasmCoreClr.dll').fsPath;
             }
         }
         return debugConfiguration;
