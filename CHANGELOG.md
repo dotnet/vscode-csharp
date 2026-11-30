@@ -3,6 +3,92 @@
 - Diagnostics related feature requests and improvements [#5951](https://github.com/dotnet/vscode-csharp/issues/5951)
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
+# 11.10.x
+
+This update improves C# and Razor editing, makes project loading and file-based apps more responsive and reliable, expands test tooling, and fixes Blazor WebAssembly debugging.
+
+## C# Language Support
+
+### More capable completion, navigation, and Quick Info
+
+Hover tooltips now use richer syntax highlighting for C# declarations, and local functions declared in event accessors appear in Document Outline. Find References also works for partial members accessed through a retargeting assembly and no longer fails in files with malformed conversion operators. ([dotnet/roslyn#86272](https://github.com/dotnet/roslyn/pull/86272), [dotnet/roslyn#85957](https://github.com/dotnet/roslyn/pull/85957), [dotnet/roslyn#85844](https://github.com/dotnet/roslyn/pull/85844), [dotnet/roslyn#86252](https://github.com/dotnet/roslyn/pull/86252))
+
+Go to Definition now works for XAML classes without throwing when navigating from attributes, property types, or constructor references. Parameter discards are also classified earlier so they receive correct syntax highlighting. ([dotnet/roslyn#86041](https://github.com/dotnet/roslyn/pull/86041), [dotnet/roslyn#85225](https://github.com/dotnet/roslyn/pull/85225))
+
+### More reliable file-based apps
+
+File-based apps now accept metadata on `#:include` directives, keep virtual projects alive while processing nested MSBuild tasks, and avoid following directory symlinks during discovery. Formatting also preserves the `#!` shebang when the file uses tabs. ([dotnet/roslyn#86260](https://github.com/dotnet/roslyn/pull/86260), [dotnet/roslyn#86235](https://github.com/dotnet/roslyn/pull/86235), [dotnet/roslyn#86091](https://github.com/dotnet/roslyn/pull/86091), [dotnet/roslyn#86085](https://github.com/dotnet/roslyn/pull/86085))
+
+The correct SDK is now used when loading and restoring file-based apps. Inherited SDK environment variables no longer cause `dotnet` commands to hang or select the wrong SDK, and BuildHost receives `DOTNET_ROOT` and `DOTNET_HOST_PATH` so it follows the project SDK selected by `global.json`. Program discovery cache initialization also no longer fails on Linux. ([dotnet/roslyn#86314](https://github.com/dotnet/roslyn/pull/86314), [dotnet/roslyn#85195](https://github.com/dotnet/roslyn/pull/85195), [dotnet/roslyn#85204](https://github.com/dotnet/roslyn/pull/85204), [dotnet/roslyn#85763](https://github.com/dotnet/roslyn/pull/85763))
+
+### Better diagnostics and refactorings
+
+IDE0330 is now reported for multi-declarator fields, while IDE0059 no longer reports unused constant locals. The **Use pattern matching** suggestion is no longer offered when a local function changes the value tested by `as`, and removing an unused variable under an unbraced `if` no longer crashes. ([dotnet/roslyn#86077](https://github.com/dotnet/roslyn/pull/86077), [dotnet/roslyn#85994](https://github.com/dotnet/roslyn/pull/85994), [dotnet/roslyn#85991](https://github.com/dotnet/roslyn/pull/85991), [dotnet/roslyn#86087](https://github.com/dotnet/roslyn/pull/86087))
+
+Simplifying casts now preserves required union conversions, and generated names avoid repeated word separators. Switch expression formatting also no longer inserts an unwanted newline between `}` and `,`. ([dotnet/roslyn#86145](https://github.com/dotnet/roslyn/pull/86145), [dotnet/roslyn#86083](https://github.com/dotnet/roslyn/pull/86083), [dotnet/roslyn#85992](https://github.com/dotnet/roslyn/pull/85992))
+
+### Editing and language service fixes
+
+Renaming a type no longer renames unrelated `Finalize` methods. Completion remains available with stale linked documents and XML documentation containing type parameters, while unusual VS Code document URIs no longer fail to parse. ([dotnet/roslyn#85126](https://github.com/dotnet/roslyn/pull/85126), [dotnet/roslyn#85134](https://github.com/dotnet/roslyn/pull/85134), [dotnet/roslyn#85840](https://github.com/dotnet/roslyn/pull/85840), [dotnet/roslyn#83593](https://github.com/dotnet/roslyn/pull/83593))
+
+Diagnostic help links are no longer emitted for empty destinations. Semantic highlighting also no longer flashes through multiple colorization phases while projects are still loading. Git diff views load file-based app documents without an "is still open" error, and the editor avoids crashes when linked edits cross line breaks, generated documents inherit file banners, or top-level asynchronous local functions are named `Main`. ([dotnet/roslyn#85734](https://github.com/dotnet/roslyn/pull/85734), [dotnet/roslyn#85688](https://github.com/dotnet/roslyn/pull/85688), [dotnet/roslyn#85942](https://github.com/dotnet/roslyn/pull/85942), [dotnet/roslyn#86084](https://github.com/dotnet/roslyn/pull/86084), [dotnet/roslyn#85682](https://github.com/dotnet/roslyn/pull/85682), [dotnet/roslyn#86245](https://github.com/dotnet/roslyn/pull/86245))
+
+## Performance
+
+### Faster, more reliable project loading
+
+Project loading is more responsive when cached project data is available, and cached projects now retain the metadata references and document folders required by editor features. Projects that can be loaded from cache are processed at lower priority so interactive work is less likely to be delayed. ([dotnet/roslyn#86298](https://github.com/dotnet/roslyn/pull/86298), [dotnet/roslyn#86148](https://github.com/dotnet/roslyn/pull/86148), [dotnet/roslyn#85272](https://github.com/dotnet/roslyn/pull/85272))
+
+Deleting many source files, such as during a branch switch, no longer causes project requests to stall. Analyzer cache work is retained when users continue editing, and file watching registrations are consolidated to reduce the overhead sent to VS Code. ([dotnet/roslyn#86286](https://github.com/dotnet/roslyn/pull/86286), [dotnet/roslyn#85222](https://github.com/dotnet/roslyn/pull/85222), [dotnet/roslyn#85951](https://github.com/dotnet/roslyn/pull/85951))
+
+## Razor
+
+### Component documentation tooling
+
+Razor components now support richer documentation tooling for the `@documentation` directive, including code actions, folding ranges, semantic highlighting, formatting, completion, and a multiline `<summary>` snippet. ([dotnet/roslyn#85728](https://github.com/dotnet/roslyn/pull/85728), [dotnet/roslyn#85725](https://github.com/dotnet/roslyn/pull/85725), [dotnet/roslyn#85724](https://github.com/dotnet/roslyn/pull/85724), [dotnet/roslyn#85727](https://github.com/dotnet/roslyn/pull/85727))
+
+### Faster Razor editing
+
+Razor editing uses less memory and remains more responsive with large tag helper collections by pooling large lists, caching aggregated diagnostics, and avoiding repeated parsing of qualified type names. Document symbol processing also honors cancellation more quickly for expensive requests. ([dotnet/roslyn#86217](https://github.com/dotnet/roslyn/pull/86217), [dotnet/roslyn#86218](https://github.com/dotnet/roslyn/pull/86218), [dotnet/roslyn#86202](https://github.com/dotnet/roslyn/pull/86202), [dotnet/roslyn#86207](https://github.com/dotnet/roslyn/pull/86207))
+
+### Improved Razor navigation and refactoring
+
+Renaming a using alias updates the generated Razor documents correctly, sorting `using` directives works with aliases and `using static`, and Find References no longer returns duplicate results for Razor generic type parameters. Go to Definition from Razor file paths now works for more path forms and file types. ([dotnet/roslyn#86243](https://github.com/dotnet/roslyn/pull/86243), [dotnet/roslyn#86254](https://github.com/dotnet/roslyn/pull/86254), [dotnet/roslyn#86363](https://github.com/dotnet/roslyn/pull/86363), [dotnet/roslyn#86072](https://github.com/dotnet/roslyn/pull/86072))
+
+### Razor completion and formatting fixes
+
+Razor completion works reliably at the end of files, and closing-tag completion no longer overwrites following code. Snippets now preserve custom fields and repeated placeholders, while component drag-and-drop uses qualified tag names when needed to avoid ambiguity. ([dotnet/roslyn#85827](https://github.com/dotnet/roslyn/pull/85827), [dotnet/roslyn#85710](https://github.com/dotnet/roslyn/pull/85710), [dotnet/roslyn#86007](https://github.com/dotnet/roslyn/pull/86007), [dotnet/roslyn#86032](https://github.com/dotnet/roslyn/pull/86032))
+
+Formatting now handles nested scripts, multiline `@attribute` directives, and complex Razor expressions inside `<script>` and `<style>` blocks. Razor formatting and code actions also honor the appropriate `.editorconfig` options. ([dotnet/roslyn#85289](https://github.com/dotnet/roslyn/pull/85289), [dotnet/roslyn#86028](https://github.com/dotnet/roslyn/pull/86028), [dotnet/roslyn#85142](https://github.com/dotnet/roslyn/pull/85142), [dotnet/roslyn#86173](https://github.com/dotnet/roslyn/pull/86173), [dotnet/roslyn#85128](https://github.com/dotnet/roslyn/pull/85128))
+
+### Razor reliability and embedded language fixes
+
+JavaScript and CSS inside Razor files receive correct TextMate highlighting again. Razor also no longer crashes for incomplete `@rendermode` attributes or shows false diagnostics for historical documents in a diff view. ([vscode-csharp#9740](https://github.com/dotnet/vscode-csharp/pull/9740), [dotnet/roslyn#85693](https://github.com/dotnet/roslyn/pull/85693), [dotnet/roslyn#85886](https://github.com/dotnet/roslyn/pull/85886))
+
+## Debugging
+
+### More reliable Blazor WebAssembly debugging
+
+Blazor WebAssembly browser debugging now resolves the project from the debug request instead of selecting an unrelated executable in the workspace. Explicit `program` overrides are preserved, preventing launch failures in scenarios such as starting a session from the Aspire dashboard. ([vscode-csharp#9883](https://github.com/dotnet/vscode-csharp/pull/9883))
+
+## Editor Experience
+
+### Load projects on demand
+
+Enable `dotnet.projects.loadOnDemand` to discover and load the project hierarchy nearest a C# file that is opened outside the currently loaded projects. This supports working with multiple solutions or project collections in the same workspace without loading every project up front. ([vscode-csharp#9758](https://github.com/dotnet/vscode-csharp/pull/9758), [dotnet/roslyn#85805](https://github.com/dotnet/roslyn/pull/85805))
+
+### Semantic test discovery
+
+Enable `dotnet.testing.useSemanticTestDiscovery` to discover tests through semantic attribute information, including tests marked with custom attributes derived from supported test frameworks. The more accurate discovery may take longer to resolve than the default syntax-based approach. ([vscode-csharp#9752](https://github.com/dotnet/vscode-csharp/pull/9752), [dotnet/roslyn#85255](https://github.com/dotnet/roslyn/pull/85255))
+
+Language server test runs now also support Microsoft Testing Platform. ([dotnet/roslyn#85271](https://github.com/dotnet/roslyn/pull/85271))
+
+### Updated C# Dev Kit compatibility
+
+When C# Dev Kit is installed, C# version 11 now requires C# Dev Kit version 11 or later because of compatibility changes between the extensions. Standalone use of the C# extension remains supported. ([vscode-csharp#9776](https://github.com/dotnet/vscode-csharp/pull/9776))
+
+Disabling language server telemetry now prevents telemetry sessions from being created. ([dotnet/roslyn#86130](https://github.com/dotnet/roslyn/pull/86130))
+
 # 2.160.x
 
 This update improves C# and Razor editing, project loading performance, debugging, MAUI Hot Reload, and solution management.
