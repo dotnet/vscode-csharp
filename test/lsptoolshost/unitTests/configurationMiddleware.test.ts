@@ -8,6 +8,7 @@ import { convertServerOptionNameToClientConfigurationName } from '../../../src/l
 import { describe, test, expect } from '@jest/globals';
 
 const editorBehaviorSection = 1;
+const lspServerSection = 3;
 const testData = [
     {
         serverOption: 'csharp|symbol_search.dotnet_search_reference_assemblies',
@@ -262,6 +263,12 @@ const testData = [
         declareInPackageJson: false,
     },
     {
+        serverOption: 'csharp|testing.dotnet_use_semantic_test_discovery',
+        vsCodeConfiguration: 'dotnet.testing.useSemanticTestDiscovery',
+        declareInPackageJson: true,
+        section: editorBehaviorSection,
+    },
+    {
         serverOption: 'csharp|auto_insert.dotnet_enable_auto_insert',
         vsCodeConfiguration: 'dotnet.autoInsert.enableAutoInsert',
         declareInPackageJson: true,
@@ -272,6 +279,12 @@ const testData = [
         vsCodeConfiguration: 'dotnet.formatting.organizeImportsOnFormat',
         declareInPackageJson: true,
         section: editorBehaviorSection,
+    },
+    {
+        serverOption: 'projects.dotnet_load_on_demand',
+        vsCodeConfiguration: 'dotnet.projects.loadOnDemand',
+        declareInPackageJson: true,
+        section: lspServerSection,
     },
 ];
 
