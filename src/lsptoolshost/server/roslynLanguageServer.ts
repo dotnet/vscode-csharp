@@ -53,6 +53,7 @@ import { getProfilingEnvVars } from '../logging/profiling';
 import { getServerPath } from '../activate';
 import { UriConverter } from '../utils/uriConverter';
 import { ProjectContextFeature } from '../projectContext/projectContextFeature';
+import { HoverFeature } from '../hover/hoverFeature';
 
 // Flag indicating if C# Devkit was installed the last time we activated.
 // Used to determine if we need to restart the server on extension changes.
@@ -347,6 +348,7 @@ export class RoslynLanguageServer {
 
         client.registerFeature(server._onAutoInsertFeature);
         client.registerFeature(server._projectContextFeature);
+        client.registerFeature(new HoverFeature());
 
         // Start the client. This will also launch the server process.
         await client.start();
@@ -562,7 +564,7 @@ export class RoslynLanguageServer {
                 await this.openSolution(vscode.Uri.file(defaultSolution));
             } else {
                 // Auto open if there is just one solution target; if there's more the one we'll just let the user pick with the picker.
-                const solutionUris = await vscode.workspace.findFiles('**/*.slnx?', '**/node_modules/**', 2);
+                const solutionUris = await vscode.workspace.findFiles('**/*.{sln,slnx}', '**/node_modules/**', 2);
                 if (solutionUris) {
                     if (solutionUris.length === 1) {
                         await this.openSolution(solutionUris[0]);
