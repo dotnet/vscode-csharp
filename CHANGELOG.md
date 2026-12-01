@@ -3,6 +3,8 @@
 - Diagnostics related feature requests and improvements [#5951](https://github.com/dotnet/vscode-csharp/issues/5951)
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
+# 11.13.x
+
 # 11.11.x
 * Update xamlTools to 18.14.12426.118 (PR: [#10016](https://github.com/dotnet/vscode-csharp/pull/10016))
   * Find the launched MAUI project for XAML Hot Reload using debugger project information (PR: AzDO#810375)
