@@ -3,6 +3,9 @@
 - Diagnostics related feature requests and improvements [#5951](https://github.com/dotnet/vscode-csharp/issues/5951)
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
+# 11.10.x
+* See 11.9.x for full list of changes.
+
 # 11.9.x
 * Update Roslyn to 5.14.0-1.26561.8 (PR: [#9977](https://github.com/dotnet/vscode-csharp/pull/9977))
   * Remove duplicate Find References results for Razor generic type parameters (PR: [#86363](https://github.com/dotnet/roslyn/pull/86363))
