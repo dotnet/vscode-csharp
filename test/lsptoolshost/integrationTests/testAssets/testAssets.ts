@@ -136,7 +136,10 @@ export class TestAssetWorkspace {
      * Temporary workaround for lack of restore support in the roslyn server.
      * Replace when https://github.com/dotnet/vscode-csharp/issues/5725 is fixed.
      */
-    async restoreLspToolsHostAsync(): Promise<void> {
+    /**
+     * @returns true if this call ran `dotnet restore`, or false if it reused the prepared restore outputs.
+     */
+    async restoreLspToolsHostAsync(): Promise<boolean> {
         const root = vscode.workspace.workspaceFolders![0].uri.fsPath;
         // The task prepares the workspace before launch. Check the outputs as cold cleanup invalidates them.
         if (
@@ -146,11 +149,12 @@ export class TestAssetWorkspace {
             )
         ) {
             console.log('Reusing restored test workspace build outputs.');
-            return;
+            return false;
         }
 
         const output = await execChildProcess(`dotnet restore "${root}"`, process.cwd(), process.env);
         console.log(output);
+        return true;
     }
 
     description: string;

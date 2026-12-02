@@ -12,6 +12,7 @@ import {
     getCompletionsAsync,
     openFileInWorkspaceAsync,
     revertActiveFile,
+    restartLanguageServer,
     waitForAllAsyncOperationsAsync,
     waitForExpectedResult,
     describeIfFileBasedPrograms,
@@ -37,6 +38,8 @@ describeIfFileBasedPrograms(`File-based Programs Tests`, () => {
 
     afterAll(async () => {
         await testAssetWorkspace.cleanupWorkspace();
+        // The tests load file-based programs. Restart so that later suites see only the default solution.
+        await restartLanguageServer();
     });
 
     test('Inserting package directive triggers a restore', async () => {

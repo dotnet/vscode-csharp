@@ -11,25 +11,29 @@ import * as integrationHelpers from './integrationHelpers';
 import { InlayHint, InlayHintKind, Position } from 'vscode-languageclient';
 
 describe(`Inlay Hints Tests`, () => {
+    const enabledSettings = [
+        'editor.inlayHints.enabled',
+        'dotnet.inlayHints.enableInlayHintsForParameters',
+        'dotnet.inlayHints.enableInlayHintsForLiteralParameters',
+        'dotnet.inlayHints.enableInlayHintsForObjectCreationParameters',
+        'dotnet.inlayHints.enableInlayHintsForIndexerParameters',
+        'dotnet.inlayHints.enableInlayHintsForOtherParameters',
+        'dotnet.inlayHints.suppressInlayHintsForParametersThatDifferOnlyBySuffix',
+        'dotnet.inlayHints.suppressInlayHintsForParametersThatMatchMethodIntent',
+        'dotnet.inlayHints.suppressInlayHintsForParametersThatMatchArgumentName',
+        'csharp.inlayHints.enableInlayHintsForTypes',
+        'csharp.inlayHints.enableInlayHintsForImplicitVariableTypes',
+        'csharp.inlayHints.enableInlayHintsForLambdaParameterTypes',
+        'csharp.inlayHints.enableInlayHintsForImplicitObjectCreation',
+    ];
+
     beforeAll(async () => {
-        const editorConfig = vscode.workspace.getConfiguration('editor');
-        await editorConfig.update('inlayHints.enabled', true);
-        const dotnetConfig = vscode.workspace.getConfiguration('dotnet');
-        await dotnetConfig.update('inlayHints.enableInlayHintsForParameters', true);
-        await dotnetConfig.update('inlayHints.enableInlayHintsForLiteralParameters', true);
-        await dotnetConfig.update('inlayHints.enableInlayHintsForObjectCreationParameters', true);
-        await dotnetConfig.update('inlayHints.enableInlayHintsForIndexerParameters', true);
-        await dotnetConfig.update('inlayHints.enableInlayHintsForOtherParameters', true);
-        await dotnetConfig.update('inlayHints.suppressInlayHintsForParametersThatDifferOnlyBySuffix', true);
-        await dotnetConfig.update('inlayHints.suppressInlayHintsForParametersThatMatchMethodIntent', true);
-        await dotnetConfig.update('inlayHints.suppressInlayHintsForParametersThatMatchArgumentName', true);
+        const config = vscode.workspace.getConfiguration();
+        for (const setting of enabledSettings) {
+            await config.update(setting, true);
+        }
 
-        const csharpConfig = vscode.workspace.getConfiguration('csharp');
-        await csharpConfig.update('inlayHints.enableInlayHintsForTypes', true);
-        await csharpConfig.update('inlayHints.enableInlayHintsForImplicitVariableTypes', true);
-        await csharpConfig.update('inlayHints.enableInlayHintsForLambdaParameterTypes', true);
-        await csharpConfig.update('inlayHints.enableInlayHintsForImplicitObjectCreation', true);
-
+        // Activation waits for the server to process the setting changes.
         await integrationHelpers.activateCSharpExtension();
     });
 
@@ -38,6 +42,7 @@ describe(`Inlay Hints Tests`, () => {
     });
 
     afterAll(async () => {
+        await integrationHelpers.restoreWorkspaceSettingsAsync(enabledSettings);
         await testAssetWorkspace.cleanupWorkspace();
     });
 
