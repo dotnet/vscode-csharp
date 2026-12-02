@@ -1,13 +1,12 @@
 # Copilot Coding Agent Instructions for `vscode-csharp`
 
 ## Project Overview
-- This is the official C# extension for Visual Studio Code, supporting C# development via OmniSharp and Roslyn-based language servers.
+- This is the official C# extension for Visual Studio Code, supporting C# development via the Roslyn language server.
 - The codebase is TypeScript/JavaScript, with some JSON and configuration files. It integrates with .NET components and external language servers.
 
 ## Architecture & Key Components
 - **src/**: Main extension source. Key subfolders:
   - `lsptoolshost/`: Hosts LSP (Language Server Protocol) logic, including Copilot integration (`copilot/`), Roslyn, and Razor support.
-  - `omnisharp/`: Protocols and logic for OmniSharp-based language server.
   - `razor/`: Razor language support and configuration.
 - **Copilot Integration**:
   - `src/lsptoolshost/copilot/contextProviders.ts` and `relatedFilesProvider.ts` register C# context and related files providers for GitHub Copilot and Copilot Chat extensions.
@@ -36,10 +35,10 @@
 - **Code Formatting**: After making code edits, always run `npx eslint <file-path> --fix` to auto-fix formatting issues (prettier) and lint errors. This ensures code passes CI checks.
 - **Language Client Imports**: Import shared protocol and middleware types from `vscode-languageclient`, but import the concrete `LanguageClient`, process-launch `ServerOptions`, and transport types from `vscode-languageclient/node`. Do not add new direct imports or type references from `vscode-jsonrpc` or `vscode-languageserver-protocol` in code that flows through the language client; prefer the `vscode-languageclient` re-exports instead. Avoid defining request and notification types from bare `vscode-jsonrpc`, since mixed package instances can cause parameter-structure type and runtime mismatches.
 - **Component Downloads**: Language servers and debuggers are downloaded at runtime; see `package.json` for URLs and install logic.
+- **Debugger package updates**: Update the debugger with `npm run updatePackageDependencies`. Do not edit Debugger `runtimeDependencies` URLs or integrity hashes in `package.json` by hand. From the repository root, set `NEW_DEPS_ID=Debugger` and `NEW_DEPS_ESRP_GUID` to the ESRP release GUID, then run the script. It rewrites each Debugger download URL and recomputes integrity with the same SHA-256 check the extension uses. Do not set `NEW_DEPS_VERSION` for the debugger.
 - **Copilot Providers**: Use `registerCopilotContextProviders` and `registerCopilotRelatedFilesProvider` to extend Copilot context for C#.
 - **Testing**: Prefer integration tests over unit tests for features. Structure follows:
   - `test/lsptoolshost/integrationTests/` for Roslyn/LSP features
-  - `test/omnisharp/omnisharpIntegrationTests/` for OmniSharp features
   - `test/razor/razorIntegrationTests/` for Razor features
   - Use `test/*/integrationTests/integrationHelpers.ts` for test setup utilities
   - Tests use Jest with VS Code test environment and require workspace test assets
@@ -49,7 +48,6 @@
 ## Integration Points
 - **GitHub Copilot**: Extension registers C# context and related files providers if Copilot/Copilot Chat extensions are present.
 - **Roslyn Language Server**: Managed as a downloadable component, versioned in `package.json` and updated via pipeline.
-- **OmniSharp**: Legacy support, also downloaded as a component.
 
 ## Examples
 - To add a new Copilot context provider: see `src/lsptoolshost/copilot/contextProviders.ts`.
