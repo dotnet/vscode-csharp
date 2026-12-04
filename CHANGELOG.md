@@ -3,7 +3,14 @@
 - Diagnostics related feature requests and improvements [#5951](https://github.com/dotnet/vscode-csharp/issues/5951)
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
+# 11.13.x
+
 # 11.11.x
+* Update Roslyn to 5.15.0-1.26577.1 (PR: [#10015](https://github.com/dotnet/vscode-csharp/pull/10015))
+  * Do not report IDE0100 when the comparison performs a user-defined implicit conversion to bool (PR: [#86596](https://github.com/dotnet/roslyn/pull/86596))
+  * Report the correct diagnostic for `await foreach` over arrays (PR: [#86340](https://github.com/dotnet/roslyn/pull/86340))
+  * Respect the configured severity for IDE0320 (PR: [#86568](https://github.com/dotnet/roslyn/pull/86568))
+  * Fix Hot Reload after an intermediate update contains no code changes (PR: [#86453](https://github.com/dotnet/roslyn/pull/86453))
 * Update xamlTools to 18.14.12426.118 (PR: [#10016](https://github.com/dotnet/vscode-csharp/pull/10016))
   * Find the launched MAUI project for XAML Hot Reload using debugger project information (PR: AzDO#810375)
   * Report unclassified MAUI Hot Reload updates when diagnostics are unavailable (PR: AzDO#811229)
