@@ -22,6 +22,10 @@ describe(`Build and live diagnostics dedupe`, () => {
     });
 
     afterAll(async () => {
+        await integrationHelpers.restoreWorkspaceSettingsAsync([
+            'dotnet.backgroundAnalysis.analyzerDiagnosticsScope',
+            'dotnet.backgroundAnalysis.compilerDiagnosticsScope',
+        ]);
         await testAssetWorkspace.cleanupWorkspace();
     });
 
