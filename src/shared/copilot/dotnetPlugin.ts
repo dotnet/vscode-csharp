@@ -45,6 +45,20 @@ const allowedProcessCodes = new Set([
     'ENFILE',
     'ERR_CHILD_PROCESS_STDIO_MAXBUFFER',
 ]);
+// The CLI reports why `marketplace add` failed only in stderr, which can contain paths and URLs.
+// Map known messages to fixed labels so telemetry never includes the text itself. Order matters:
+// the first match wins, and clone failures include Git's more specific error lines.
+const marketplaceAddFailureReasons: [RegExp, string][] = [
+    [/already registered/i, 'alreadyRegistered'],
+    [/"git" is not installed/i, 'gitNotFound'],
+    // Windows ERROR_SHARING_VIOLATION, seen when several windows clone the marketplace at once.
+    [/os error 32\b/i, 'fileInUse'],
+    [/could not resolve (host|proxy)/i, 'hostNotResolved'],
+    [/authentication failed|could not read username|terminal prompts disabled|returned error: 40[13]/i, 'authFailed'],
+    [/\bssl\b|certificate|schannel/i, 'tlsFailed'],
+    [/failed to connect|connection (refused|reset|timed out)|operation timed out/i, 'connectionFailed'],
+    [/git clone/i, 'cloneFailed'],
+];
 
 type CachedOutcome = 'alreadyInstalled' | 'alreadyInstalledDisabled' | 'conflictingPlugin' | 'conflictingMarketplace';
 type DisabledOutcome = 'autoInstallDisabled' | 'aiDisabled' | 'untrustedWorkspace';
@@ -180,8 +194,9 @@ export async function registerDotnetPlugin(
 
             throwIfCancellationRequested(cancellation.token);
             operation = 'versionParse';
-            // CLI output starts with a line such as "GitHub Copilot CLI 1.0.85.".
-            const versionMatch = /^GitHub Copilot CLI (\S+?)\.?\r?$/m.exec(output);
+            // Current CLIs print a line such as "GitHub Copilot CLI 1.0.85.".
+            // Older 0.0.x CLIs print only the version, such as "0.0.339", so they report as incompatible.
+            const versionMatch = /^(?:GitHub Copilot CLI )?(\d+\.\d+\.\d+\S*?)\.?\r?$/m.exec(output);
             const version = parseVersion(versionMatch?.[1] ?? '');
             if (!version) {
                 throw new Error('Unrecognized Copilot CLI version');
@@ -239,32 +254,27 @@ export async function registerDotnetPlugin(
     }
 
     async function ensureMarketplace(cli: CopilotCli): Promise<boolean> {
-        operation = 'marketplaceList';
-        const output = await runCopilotCli(cli, ['plugin', 'marketplace', 'list', '--json'], cancellation.token);
-        operation = 'marketplaceParse';
-        const inventory: unknown = JSON.parse(output);
-        operation = 'marketplaceValidate';
-        if (
-            !Array.isArray(inventory) ||
-            !inventory.every(
-                (marketplace): marketplace is { name: string; source: string } =>
-                    typeof marketplace === 'object' &&
-                    marketplace !== null &&
-                    'name' in marketplace &&
-                    typeof marketplace.name === 'string' &&
-                    'source' in marketplace &&
-                    typeof marketplace.source === 'string'
-            )
-        ) {
-            throw new Error('Unrecognized Copilot marketplace inventory');
-        }
+        let inventory = await getMarketplaceInventory();
+        let marketplace = inventory.find((marketplace) => marketplace.name === marketplaceName);
 
-        const marketplace = inventory.find((marketplace) => marketplace.name === marketplaceName);
         if (!marketplace) {
             operation = 'marketplaceAdd';
             host.channel.trace(`Copilot .NET plugin: Registering ${marketplaceName} marketplace.`);
-            await runCopilotCli(cli, ['plugin', 'marketplace', 'add', marketplaceSource], cancellation.token);
-            return true;
+            try {
+                await runCopilotCli(cli, ['plugin', 'marketplace', 'add', marketplaceSource], cancellation.token);
+                return true;
+            } catch (error) {
+                if (marketplaceAddFailureReason(error) !== 'alreadyRegistered') {
+                    throw error;
+                }
+
+                inventory = await getMarketplaceInventory();
+                marketplace = inventory.find((marketplace) => marketplace.name === marketplaceName);
+                if (!marketplace) {
+                    operation = 'marketplaceAdd';
+                    throw error;
+                }
+            }
         }
 
         if (marketplace.source !== expectedMarketplaceSource) {
@@ -275,6 +285,29 @@ export async function registerDotnetPlugin(
         }
 
         return true;
+
+        async function getMarketplaceInventory(): Promise<{ name: string; source: string }[]> {
+            operation = 'marketplaceList';
+            const output = await runCopilotCli(cli, ['plugin', 'marketplace', 'list', '--json'], cancellation.token);
+            operation = 'marketplaceParse';
+            const inventory: unknown = JSON.parse(output);
+            operation = 'marketplaceValidate';
+            if (
+                !Array.isArray(inventory) ||
+                !inventory.every(
+                    (marketplace): marketplace is { name: string; source: string } =>
+                        typeof marketplace === 'object' &&
+                        marketplace !== null &&
+                        'name' in marketplace &&
+                        typeof marketplace.name === 'string' &&
+                        'source' in marketplace &&
+                        typeof marketplace.source === 'string'
+                )
+            ) {
+                throw new Error('Unrecognized Copilot marketplace inventory');
+            }
+            return inventory;
+        }
     }
 }
 
@@ -304,6 +337,7 @@ function reportError(host: DotnetPluginHost, operation: Operation, cliSource: So
     const stage = operationStages[operation];
     host.channel.error(`Copilot .NET plugin ${stage} failed`, error);
     const processProperties = processOperations.has(operation) ? processErrorProperties(error) : {};
+    const failureReason = operation === 'marketplaceAdd' ? marketplaceAddFailureReason(error) : undefined;
     host.reporter.sendTelemetryErrorEvent(TelemetryEventNames.CopilotDotnetPluginError, {
         stage,
         operation,
@@ -311,7 +345,14 @@ function reportError(host: DotnetPluginHost, operation: Operation, cliSource: So
         outcome: 'installFailed',
         'error.name': telemetryErrorName(error),
         ...processProperties,
+        ...(failureReason ? { failureReason } : {}),
     });
+}
+
+function marketplaceAddFailureReason(error: unknown): string {
+    // Timeouts and spawn failures have no stderr; error.name and processCode already describe them.
+    const stderr = error instanceof Error && 'stderr' in error && typeof error.stderr === 'string' ? error.stderr : '';
+    return marketplaceAddFailureReasons.find(([pattern]) => pattern.test(stderr))?.[1] ?? 'other';
 }
 
 function processErrorProperties(error: unknown): { processCode?: string; exitCode?: string } {
