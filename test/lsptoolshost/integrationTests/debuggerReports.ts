@@ -33,6 +33,7 @@ export interface ReportMetadata extends ReportIdentity {
     requestedRuns?: number;
     completedRuns?: number;
     completedSteps?: number;
+    headlineMeasurementEnabled?: boolean;
     links: { label: string; path: string }[];
     distributions?: ReturnType<typeof timingDistributions>;
     observations?: Record<string, string | number | boolean | number[]>;
@@ -213,8 +214,13 @@ function timingTable(distributions: ReturnType<typeof timingDistributions>): str
 
 export function renderReport(metadata: ReportMetadata): string {
     const id = metadata.runId ?? metadata.batchId;
-    const measured = metadata.status === 'passed' && metadata.mode === 'steps';
+    const measured =
+        metadata.status === 'passed' && metadata.mode === 'steps' && metadata.headlineMeasurementEnabled !== false;
     const outcome = measured ? 'PASSED - measured steps' : `${metadata.status.toUpperCase()} - ${metadata.mode}`;
+    const noHeadlineReason =
+        metadata.headlineMeasurementEnabled === false
+            ? 'No headline timing distribution: this run used non-comparable settings.'
+            : 'No headline timing distribution: failed/incomplete runs are not accepted measurements, and entry/capability pilots are untimed.';
     if (measured && (!metadata.distributions || !Object.values(metadata.distributions).every((d) => d.n > 0))) {
         throw new Error('A passed measurement report requires observed samples.');
     }
@@ -235,7 +241,7 @@ export function renderReport(metadata: ReportMetadata): string {
 | Completed runs / requested | ${metadata.completedRuns ?? 'Not applicable'} / ${metadata.requestedRuns ?? 'Not applicable'} |
 | Completed step evidence | ${metadata.completedSteps ?? 'Not recorded'} |
 
-${metadata.failure ? `## Failure\n\n\`\`\`text\n${metadata.failure}\n\`\`\`\n\n` : ''}${measured ? timingTable(metadata.distributions!) : 'No headline timing distribution: failed/incomplete runs are not accepted measurements, and entry/capability pilots are untimed.'}
+${metadata.failure ? `## Failure\n\n\`\`\`text\n${metadata.failure}\n\`\`\`\n\n` : ''}${measured ? timingTable(metadata.distributions!) : noHeadlineReason}
 
 ${
     metadata.observations
@@ -406,7 +412,7 @@ export function hasMatchingCapability(
 
 export function writeReport(root: string, metadata: ReportMetadata, samples: TimingSample[], exclusive = false): void {
     metadata.updatedAt = new Date().toISOString();
-    if (metadata.status === 'passed' && metadata.mode === 'steps') {
+    if (metadata.status === 'passed' && metadata.mode === 'steps' && metadata.headlineMeasurementEnabled !== false) {
         metadata.distributions = timingDistributions(samples);
     } else {
         delete metadata.distributions;

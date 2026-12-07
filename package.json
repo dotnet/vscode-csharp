@@ -4701,14 +4701,12 @@
               },
               "nativeBrowserBridge": {
                 "type": "object",
-                "description": "Explicitly enables the native CoreCLR browser bridge instead of BrowserDebugHost. Native preparation failures are reported without falling back to the managed bridge.",
-                "default": {
-                  "enabled": false
-                },
+                "description": "Opt-in settings for a CoreCLR adapter that reports native bridge readiness. By default, CoreCLR uses the compatible BrowserDebugHost launch path.",
                 "properties": {
-                  "enabled": {
+                  "adapterSupportsReadyEvent": {
                     "type": "boolean",
-                    "default": false
+                    "default": false,
+                    "description": "Set only if the adapter emits dotnet/browserBridgeReady. This selects the native bridge instead of BrowserDebugHost."
                   },
                   "browserPort": {
                     "type": "number",
@@ -4880,14 +4878,12 @@
               },
               "nativeBrowserBridge": {
                 "type": "object",
-                "description": "Explicitly enables the native CoreCLR browser bridge instead of BrowserDebugHost. Native preparation failures are reported without falling back to the managed bridge.",
-                "default": {
-                  "enabled": false
-                },
+                "description": "Opt-in settings for a CoreCLR adapter that reports native bridge readiness. By default, CoreCLR uses the compatible BrowserDebugHost launch path.",
                 "properties": {
-                  "enabled": {
+                  "adapterSupportsReadyEvent": {
                     "type": "boolean",
-                    "default": false
+                    "default": false,
+                    "description": "Set only if the adapter emits dotnet/browserBridgeReady. This selects the native bridge instead of BrowserDebugHost."
                   },
                   "browserPort": {
                     "type": "number",
@@ -5002,6 +4998,77 @@
         "type": "coreclr_wasm",
         "label": ".NET Core using CoreCLR Runtime",
         "hiddenWhen": "true",
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "Path to the managed application assembly."
+              },
+              "coreClrMobileDebuggerOptions": {
+                "type": "object",
+                "description": "CoreCLR WebAssembly target options. The remote debugger owns the CDP connection, relay/session, and DBI lifetime.",
+                "properties": {
+                  "ip": {
+                    "type": "string",
+                    "description": "Browser DevTools host, normally 127.0.0.1."
+                  },
+                  "port": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "description": "Raw browser DevTools Protocol port."
+                  },
+                  "platform": {
+                    "type": "string",
+                    "pattern": "^browser;(x64|arm64)$",
+                    "description": "Browser runtime and architecture."
+                  },
+                  "isServer": {
+                    "type": "boolean",
+                    "enum": [false]
+                  },
+                  "appUrl": {
+                    "type": "string",
+                    "description": "URL of the running WebAssembly application."
+                  },
+                  "targetId": {
+                    "type": "string",
+                    "description": "Optional browser target identifier."
+                  },
+                  "token": {
+                    "type": "string",
+                    "description": "Optional correlation token for native bridge readiness."
+                  },
+                  "remoteBrowserBridge": {
+                    "type": "object",
+                    "description": "Compatibility options for adapters that require a preselected relay port.",
+                    "properties": {
+                      "relayPort": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 65535
+                      },
+                      "browserPort": {
+                        "type": "integer",
+                        "description": "If supplied, must match the raw browser DevTools port."
+                      },
+                      "targetId": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["relayPort"]
+                  },
+                  "assetsPath": {
+                    "type": "string",
+                    "description": "Optional path to the WebAssembly application assets."
+                  }
+                },
+                "required": ["ip", "port", "platform", "isServer", "appUrl"]
+              }
+            }
+          }
+        },
         "languages": [
           "csharp"
         ],

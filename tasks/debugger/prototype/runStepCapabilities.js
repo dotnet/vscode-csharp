@@ -20,7 +20,7 @@ const {
     bundlePrivateProfileLogs,
     summarizeObservedRuns,
 } = require(path.join(toolRoot, 'out/test/lsptoolshost/integrationTests/debuggerReports.js'));
-const { OwnedProcesses } = require(path.join(toolRoot, 'out/tasks/debugger/prototype/ownedProcesses.js'));
+const { OwnedProcesses, windowsJobStopped } = require(path.join(toolRoot, 'out/tasks/debugger/prototype/ownedProcesses.js'));
 const { verifiedConcordExecutable } = require(path.join(toolRoot, 'out/tasks/debugger/prototype/prototypeConfig.js'));
 const { bundlePrototypeProvenance } = require(path.join(toolRoot, 'out/tasks/debugger/prototype/prototypeEvidence.js'));
 
@@ -35,7 +35,13 @@ async function verifyCleanup(run, machine, children) {
     const receipt = { verifiedAt: new Date().toISOString(), processes: [], ports: [], failures: [] };
     for (const child of children) {
         if (!child.pid) continue;
-        for (const pid of process.platform === 'win32' ? [child.pid] : [child.pid, -child.pid]) {
+        if (process.platform === 'win32') {
+            const jobDrained = windowsJobStopped(child);
+            receipt.processes.push({ pid: child.pid, jobDrained });
+            if (!jobDrained) receipt.failures.push(`Windows Job Object for launcher ${child.pid} was not drained.`);
+            continue;
+        }
+        for (const pid of [child.pid, -child.pid]) {
             try {
                 process.kill(pid, 0);
                 receipt.processes.push({ pid, exists: true });
@@ -139,6 +145,19 @@ async function runStepCapabilities(options) {
     if (config.diagnosticOnly === true && mode === 'steps') {
         throw Error('Temporary diagnostic workload cannot produce headline measurements.');
     }
+    if (
+        mode === 'steps' &&
+        (machine.extendedInspection || machine.diagnosticLogging || machine.browserProfile)
+    ) {
+        throw Error(
+            'Headline step measurements require standard inspection, diagnostics disabled, and a fresh browser profile.'
+        );
+    }
+    const headlineMeasurementEnabled =
+        mode === 'steps' &&
+        !machine.extendedInspection &&
+        !machine.diagnosticLogging &&
+        !machine.browserProfile;
     if (!workload.server) throw Error('Explicit owned server command required.');
     const framework = path.join(stage, workload.workspace, 'wwwroot/_framework');
     const nativeWasm = fs
@@ -213,6 +232,7 @@ async function runStepCapabilities(options) {
         requestedRuns: repetitions,
         completedRuns: 0,
         completedSteps: 0,
+        headlineMeasurementEnabled,
         links: [],
     };
     writeReport(artifactRoot, batchReport, []);
@@ -259,6 +279,7 @@ async function runStepCapabilities(options) {
                 versions,
                 links: [],
                 completedSteps: 0,
+                headlineMeasurementEnabled,
             };
             runReports.push(runReport);
             writeReport(artifactRoot, runReport, []);
@@ -526,7 +547,7 @@ async function runStepCapabilities(options) {
                                       }
                                     : {}),
                                 headlineMeasurementEnabled:
-                                    mode === 'steps' && observed.status === 'passed',
+                                    headlineMeasurementEnabled && observed.status === 'passed',
                                 sampleAcceptance:
                                     'Passed run status after owned cleanup and diagnostic retention; failed-run observed samples are excluded.',
                                 measurementRequested: mode === 'steps',

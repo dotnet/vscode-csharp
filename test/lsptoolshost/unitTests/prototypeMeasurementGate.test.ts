@@ -156,3 +156,18 @@ test.each(['failed', 'wrong-mode', 'other-workload', 'other-host', 'changed-hash
         expect(fs.readdirSync(f.root).sort()).toEqual(before);
     }
 );
+test.each(['extendedInspection', 'diagnosticLogging', 'browserProfile'])(
+    'step measurement rejects non-comparable %s settings before creating a batch',
+    (setting) => {
+        const f = gateFixture();
+        if (setting === 'browserProfile') {
+            Object.assign(f.options.config, { browserProfile: path.join(fixture, 'shared-profile') });
+        } else {
+            Object.assign(f.options.config, { [setting]: true });
+        }
+
+        const result = invoke(f.options);
+        expect(result.stderr).toContain('Headline step measurements require standard inspection');
+        expect(fs.readdirSync(f.root)).toHaveLength(0);
+    }
+);

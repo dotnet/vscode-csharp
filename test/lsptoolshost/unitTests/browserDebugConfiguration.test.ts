@@ -5,13 +5,15 @@
 
 import { beforeEach, describe, expect, jest, test } from '@jest/globals';
 import * as vscode from 'vscode';
+import * as fs from 'fs';
 import * as path from 'path';
 import * as cp from 'child_process';
+import { ChromeBrowserFinder, EdgeBrowserFinder } from '@vscode/js-debug-browsers';
 import { BlazorDebugConfigurationProvider } from '../../../src/razor/src/blazorDebug/blazorDebugConfigurationProvider';
 import { BaseVsDbgConfigurationProvider } from '../../../src/shared/configurationProvider';
 import { PlatformInformation } from '../../../src/shared/platform';
 import { setExtensionPath } from '../../../src/common';
-import { getNullChannel } from '../../fakes';
+import { getNullChannel, getWorkspaceConfiguration } from '../../fakes';
 
 jest.mock('vscode', () => {
     const { getFakeVsCode, getNullChannel, getWorkspaceConfiguration } =
@@ -78,14 +80,29 @@ describe('Browser debug configuration', () => {
         error: jest.fn(),
     };
     let workspaceProvider: BaseVsDbgConfigurationProvider;
-    const remoteBrowserBridge = {
-        relayPort: 6100,
-        browserPort: 6002,
-    };
-
     beforeEach(() => {
+        jest.restoreAllMocks();
         jest.clearAllMocks();
         setExtensionPath(workspacePath);
+        jest.mocked(fs.existsSync).mockReturnValue(true);
+        jest.mocked(vscode.workspace.getConfiguration).mockImplementation(getWorkspaceConfiguration);
+        jest.mocked(vscode.debug.startDebugging).mockImplementation(async (_folder, configuration) => {
+            if (typeof configuration !== 'string' && configuration.coreClrMobileDebuggerOptions?.token) {
+                queueMicrotask(() =>
+                    publishNativeBridgeEvent(
+                        'dotnet/browserBridgeReady',
+                        {
+                            token: configuration.coreClrMobileDebuggerOptions.token,
+                            success: true,
+                            browserPort: configuration.coreClrMobileDebuggerOptions.port,
+                            inspectUri: 'ws://127.0.0.1:6300/{browserInspectUriPath}',
+                        },
+                        configuration
+                    )
+                );
+            }
+            return true;
+        });
         jest.spyOn(BlazorDebugConfigurationProvider, 'isCoreClrRuntime').mockResolvedValue(true);
         workspaceProvider = new BaseVsDbgConfigurationProvider(new PlatformInformation('darwin', 'arm64'), logger);
         jest.spyOn(workspaceProvider, 'isDotnetWorkspaceConfigurationProvider').mockReturnValue(true);
@@ -95,7 +112,22 @@ describe('Browser debug configuration', () => {
         ]);
     });
 
-    async function createBlazorManagedConfiguration(dotNetConfig: object = {}): Promise<vscode.DebugConfiguration> {
+    test('browser auto-detection probes Edge before Chrome', async () => {
+        const edgeFinder = jest.spyOn(EdgeBrowserFinder.prototype, 'findAll').mockResolvedValue([]);
+        const chromeFinder = jest.spyOn(ChromeBrowserFinder.prototype, 'findAll').mockResolvedValue([]);
+        jest.spyOn(vscode.window, 'showErrorMessage').mockResolvedValue(undefined);
+
+        await BlazorDebugConfigurationProvider.determineBrowserType();
+
+        expect(edgeFinder).toHaveBeenCalled();
+        expect(chromeFinder).toHaveBeenCalled();
+        expect(edgeFinder.mock.invocationCallOrder[0]).toBeLessThan(chromeFinder.mock.invocationCallOrder[0]);
+    });
+
+    async function createBlazorManagedConfiguration(
+        dotNetConfig: object = {},
+        nativeBridge = true
+    ): Promise<vscode.DebugConfiguration> {
         const provider = new BlazorDebugConfigurationProvider(logger, vscode);
         await provider.resolveDebugConfiguration(undefined, {
             name: 'Browser App',
@@ -105,6 +137,7 @@ describe('Browser debug configuration', () => {
             cwd: workspacePath,
             browser: 'chrome',
             url: 'http://localhost:5000',
+            nativeBrowserBridge: nativeBridge ? { adapterSupportsReadyEvent: true, browserPort: 6002 } : undefined,
             dotNetConfig,
         });
         const managedArg = jest.mocked(vscode.debug.startDebugging).mock.calls[0]?.[1];
@@ -160,17 +193,23 @@ describe('Browser debug configuration', () => {
             cwd: workspacePath,
             browser: 'chrome',
             url: 'http://localhost:5000',
-            nativeBrowserBridge: { enabled: true, browserPort: 6200, targetId: 'target-1' },
+            nativeBrowserBridge: { adapterSupportsReadyEvent: true, browserPort: 6200, targetId: 'target-1' },
             dotNetConfig: { program, coreClrMobileDebuggerOptions: { assetsPath } },
         });
+        const resolvedManaged = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
+            folder,
+            managedConfiguration!
+        );
 
         expect(cp.spawn).not.toHaveBeenCalled();
+        expect(resolvedManaged?.type).toBe('coreclr_wasm');
+        expect(resolvedManaged?.coreClrMobileDebuggerOptions.port).toBe(6200);
         expect(managedConfiguration?.remoteBrowserBridge).toBeUndefined();
         expect(managedConfiguration?.coreClrMobileDebuggerOptions).toEqual({
             assetsPath,
             ip: '127.0.0.1',
             port: 6200,
-            platform: 'browser;x64',
+            platform: `browser;${process.arch}`,
             isServer: false,
             token: expect.any(String),
             appUrl: 'http://localhost:5000',
@@ -224,9 +263,10 @@ describe('Browser debug configuration', () => {
                 type: 'blazorwasm',
                 request: 'attach',
                 projectPath: path.join(workspacePath, 'App.csproj'),
+                browser: 'edge',
                 url: 'http://localhost:5000',
                 nativeBrowserBridge: {
-                    enabled: true,
+                    adapterSupportsReadyEvent: true,
                     browserPort: 6201,
                     preloadLocalMetadata: true,
                 },
@@ -269,7 +309,8 @@ describe('Browser debug configuration', () => {
                 type: 'blazorwasm',
                 request: 'attach',
                 projectPath: path.join(workspacePath, 'App.csproj'),
-                nativeBrowserBridge: { enabled: true, browserPort: 6202 },
+                browser: 'edge',
+                nativeBrowserBridge: { adapterSupportsReadyEvent: true, browserPort: 6202 },
                 dotNetConfig: { program, coreClrMobileDebuggerOptions: { assetsPath } },
             })
         ).rejects.toThrow('native preparation failed');
@@ -278,6 +319,7 @@ describe('Browser debug configuration', () => {
 
     test('native bridge cancellation rejects and does not launch BrowserDebugHost', async () => {
         let cancel: (() => void) | undefined;
+        let managedConfiguration: vscode.DebugConfiguration | undefined;
         const cancellationToken = {
             isCancellationRequested: false,
             onCancellationRequested: (
@@ -289,7 +331,10 @@ describe('Browser debug configuration', () => {
                 return { dispose: jest.fn() };
             },
         } as unknown as vscode.CancellationToken;
-        jest.mocked(vscode.debug.startDebugging).mockImplementation(async () => {
+        jest.mocked(vscode.debug.startDebugging).mockImplementation(async (_folder, configuration) => {
+            if (typeof configuration !== 'string') {
+                managedConfiguration = configuration;
+            }
             queueMicrotask(() => cancel?.());
             return true;
         });
@@ -303,12 +348,15 @@ describe('Browser debug configuration', () => {
                     type: 'blazorwasm',
                     request: 'attach',
                     projectPath: path.join(workspacePath, 'App.csproj'),
-                    nativeBrowserBridge: { enabled: true, browserPort: 6203 },
+                    browser: 'edge',
+                    nativeBrowserBridge: { adapterSupportsReadyEvent: true, browserPort: 6203 },
                     dotNetConfig: { program, coreClrMobileDebuggerOptions: { assetsPath } },
                 },
                 cancellationToken
             )
         ).rejects.toThrow('was canceled');
+        publishNativeBridgeEvent('dotnet/lateEvent', {}, managedConfiguration!);
+        expect(vscode.debug.stopDebugging).toHaveBeenCalledWith(expect.objectContaining({ id: 'native-session' }));
         expect(cp.spawn).not.toHaveBeenCalled();
     });
 
@@ -321,48 +369,99 @@ describe('Browser debug configuration', () => {
                 type: 'blazorwasm',
                 request: 'attach',
                 projectPath: path.join(workspacePath, 'App.csproj'),
-                nativeBrowserBridge: { enabled: true, browserPort: 6204 },
+                nativeBrowserBridge: { adapterSupportsReadyEvent: true, browserPort: 6204 },
             })
         ).rejects.toThrow('supported only for CoreCLR');
         expect(cp.spawn).not.toHaveBeenCalled();
     });
 
-    test('Havit baseline trace reaches the browser configuration without enabling proxy protocol trace', async () => {
+    test.each([undefined, { enabled: true, readinessTimeout: 1 }])(
+        'CoreCLR uses the compatible launch without waiting for adapter readiness (%j)',
+        async (nativeBrowserBridge) => {
+            const provider = new BlazorDebugConfigurationProvider(logger, vscode);
+            jest.mocked(vscode.debug.startDebugging).mockImplementation(async () => new Promise(() => undefined));
+            const browser = await provider.resolveDebugConfiguration(undefined, {
+                name: 'Havit URL helper',
+                type: 'blazorwasm',
+                request: 'attach',
+                projectPath: path.join(workspacePath, 'App.csproj'),
+                cwd: workspacePath,
+                browser: 'edge',
+                url: 'http://127.0.0.1:8001/components/HxGrid',
+                trace: true,
+                nativeBrowserBridge,
+                browserConfig: { runtimeExecutable: '/explicit/edge', targetId: 'legacy-target' },
+                dotNetConfig: { debugServer: 4711, program, coreClrMobileDebuggerOptions: { assetsPath } },
+            });
+            const managed = jest.mocked(vscode.debug.startDebugging).mock.calls[0]?.[1] as vscode.DebugConfiguration;
+            const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(folder, managed);
+            const compatibilityBridge = resolved?.coreClrMobileDebuggerOptions.remoteBrowserBridge;
+            expect(browser?.type).toBe('msedge');
+            expect(browser?.trace).toBe(true);
+            expect(browser?.runtimeExecutable).toBe('/explicit/edge');
+            expect(browser?.port).toBe(6002);
+            expect(browser?.inspectUri).toBe(
+                `ws://127.0.0.1:${compatibilityBridge.relayPort}/ws-proxy?browser={browserInspectUri}`
+            );
+            expect(compatibilityBridge).toEqual({
+                relayPort: expect.any(Number),
+                browserPort: 6002,
+                targetId: 'legacy-target',
+            });
+            expect(resolved?.debugServer).toBe(4711);
+            expect(resolved?.coreClrMobileDebuggerOptions.token).toBeUndefined();
+            expect(vscode.debug.onDidReceiveDebugSessionCustomEvent).not.toHaveBeenCalled();
+            expect(cp.spawn).toHaveBeenCalledWith(
+                expect.any(String),
+                expect.arrayContaining(['--UseCoreClr', 'true']),
+                expect.any(Object)
+            );
+        }
+    );
+    test('Mono managed debugger start failure is logged without preventing browser launch', async () => {
+        const monoProject = fs.mkdtempSync(path.join(process.cwd(), 'out/mono-start-failure-'));
+        const projectFile = path.join(monoProject, 'App.csproj');
+        fs.writeFileSync(
+            projectFile,
+            '<Project><PropertyGroup><TargetFramework>net9.0</TargetFramework><UseMonoRuntime>true</UseMonoRuntime></PropertyGroup></Project>'
+        );
+        jest.mocked(vscode.workspace.getConfiguration).mockReturnValue({
+            get: jest.fn(() => true),
+        } as unknown as vscode.WorkspaceConfiguration);
+        jest.mocked(BlazorDebugConfigurationProvider.isCoreClrRuntime).mockResolvedValue(false);
+        jest.mocked(vscode.debug.startDebugging).mockResolvedValue(false);
+
         const provider = new BlazorDebugConfigurationProvider(logger, vscode);
-        const browser = await provider.resolveDebugConfiguration(undefined, {
-            name: 'Havit URL helper',
-            type: 'blazorwasm',
-            request: 'attach',
-            projectPath: path.join(workspacePath, 'App.csproj'),
-            cwd: workspacePath,
-            browser: 'edge',
-            url: 'http://127.0.0.1:8001/components/HxGrid',
-            trace: true,
-            browserConfig: { runtimeExecutable: '/explicit/edge' },
-            dotNetConfig: { program, coreClrMobileDebuggerOptions: { assetsPath } },
-        });
-        expect(browser?.type).toBe('msedge');
-        expect(browser?.trace).toBe(true);
-        expect(browser?.runtimeExecutable).toBe('/explicit/edge');
-        expect(jest.mocked(cp.spawn).mock.calls[0][1]).not.toContain('--DevToolsProxyLogging');
-        expect(jest.mocked(cp.spawn).mock.calls[0][2]?.env?.WASMDBG_LOGGING).toBeUndefined();
+        try {
+            const browser = await provider.resolveDebugConfiguration(undefined, {
+                name: 'Mono start failure',
+                type: 'blazorwasm',
+                request: 'attach',
+                projectPath: projectFile,
+                browser: 'edge',
+                url: 'http://localhost:5000',
+            });
+
+            expect(browser?.type).toBe('msedge');
+            expect(logger.error).toHaveBeenCalled();
+        } finally {
+            fs.rmSync(monoProject, { recursive: true });
+        }
     });
-    test('explicit prototype host uses the configured dotnet without acquisition and scopes logs to proxy', async () => {
+    test('production mode ignores prototype dotnet and artifact environment overrides', async () => {
         const oldDotnet = process.env.VSCODE_CSHARP_WASMDBG_DOTNET;
         const oldArtifacts = process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR;
         try {
             process.env.VSCODE_CSHARP_WASMDBG_DOTNET = __filename;
             process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR = path.join(workspacePath, 'run', 'proxy-logs');
-            await createBlazorManagedConfiguration();
+            await createBlazorManagedConfiguration({}, false);
+            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('dotnet.findPath', expect.any(Object));
             const [command, , options] = jest.mocked(cp.spawn).mock.calls[0];
-            expect(command).toBe(__filename);
-            expect(options?.env?.WASMDBG_ARTIFACT_DIR).toBe(process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR);
-            expect(options?.detached).toBe(false);
-            expect(
-                jest
-                    .mocked(vscode.commands.executeCommand)
-                    .mock.calls.some(([name]) => ['dotnet.findPath', 'dotnet.acquire'].includes(name))
-            ).toBe(false);
+            expect(command).not.toBe(__filename);
+            expect(options).toMatchObject({ detached: true });
+            expect((options as cp.SpawnOptions).env?.WASMDBG_ARTIFACT_DIR).not.toBe(
+                process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR
+            );
         } finally {
             if (oldDotnet === undefined) {
                 delete process.env.VSCODE_CSHARP_WASMDBG_DOTNET;
@@ -377,12 +476,12 @@ describe('Browser debug configuration', () => {
         }
     });
 
-    test('invalid explicit prototype dotnet fails instead of acquiring or silently using another host', async () => {
+    test('production mode ignores invalid prototype dotnet environment overrides', async () => {
         const old = process.env.VSCODE_CSHARP_WASMDBG_DOTNET;
         try {
             process.env.VSCODE_CSHARP_WASMDBG_DOTNET = 'relative-host';
-            await expect(createBlazorManagedConfiguration()).rejects.toThrow('absolute native');
-            expect(jest.mocked(cp.spawn)).not.toHaveBeenCalled();
+            await expect(createBlazorManagedConfiguration({}, false)).resolves.toBeDefined();
+            expect(vscode.commands.executeCommand).toHaveBeenCalledWith('dotnet.findPath', expect.any(Object));
         } finally {
             if (old === undefined) {
                 delete process.env.VSCODE_CSHARP_WASMDBG_DOTNET;
@@ -411,23 +510,22 @@ describe('Browser debug configuration', () => {
 
         expect(resolved?.type).toBe('coreclr_wasm');
         expect(resolved?.program).toBe(program);
-        expect(resolved?.debugServer).toBe(4711);
+        expect(resolved?.debugServer).toBeUndefined();
         expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
             ...callerOptions,
             ip: '127.0.0.1',
             port: 6002,
-            platform: 'browser;x64',
+            platform: `browser;${process.arch}`,
             isServer: false,
             appUrl: 'http://localhost:5000',
-            remoteBrowserBridge: expect.objectContaining({
-                browserPort: 6002,
-            }),
+            token: expect.any(String),
         });
         expect(workspaceProvider.getNet9WasmAssetsPathAndProgram).not.toHaveBeenCalled();
         expect(callerOptions.platform).toBe('android');
     });
 
-    test('CoreCLR launch selects a relay port and gives js-debug its deterministic inspect URI', async () => {
+    test('CoreCLR launch gives the remote the raw CDP port and uses its readiness inspect URI', async () => {
+        jest.mocked(fs.existsSync).mockReturnValue(false);
         const provider = new BlazorDebugConfigurationProvider(logger, vscode);
         const browser = await provider.resolveDebugConfiguration(undefined, {
             name: 'Browser App',
@@ -437,31 +535,27 @@ describe('Browser debug configuration', () => {
             cwd: workspacePath,
             browser: 'chrome',
             url: 'http://localhost:5000',
+            nativeBrowserBridge: { adapterSupportsReadyEvent: true, browserPort: 6200 },
             browserConfig: { targetId: 'page-1' },
         });
         const managedArg = jest.mocked(vscode.debug.startDebugging).mock.calls[0]?.[1];
         const managed = typeof managedArg === 'object' ? managedArg : undefined;
-        const bridge = managed?.coreClrMobileDebuggerOptions?.remoteBrowserBridge;
-        const relayPort = bridge?.relayPort;
 
-        expect(Number.isInteger(relayPort)).toBe(true);
-        expect(relayPort).toBeGreaterThanOrEqual(1);
-        expect(relayPort).toBeLessThanOrEqual(65535);
-        expect(managed?.remoteBrowserBridge).toBeUndefined();
-        expect(managed?.coreClrMobileDebuggerOptions?.appUrl).toBe('http://localhost:5000');
-        expect(bridge).toEqual({
-            relayPort,
-            browserPort: 6002,
+        expect(cp.spawn).not.toHaveBeenCalled();
+        expect(managed?.coreClrMobileDebuggerOptions).toMatchObject({
+            ip: '127.0.0.1',
+            port: 6200,
+            platform: `browser;${process.arch}`,
+            isServer: false,
+            appUrl: 'http://localhost:5000',
             targetId: 'page-1',
         });
-        expect(relayPort).not.toBe(6002);
-        expect(managed?.coreClrMobileDebuggerOptions?.port).toBe(bridge?.browserPort);
-        expect(managed?.coreClrMobileDebuggerOptions?.isServer).toBe(false);
-        expect(browser?.inspectUri).toBe(`ws://127.0.0.1:${relayPort}/ws-proxy?browser={browserInspectUri}`);
-        expect(browser?.port).toBe(6002);
+        expect(managed?.coreClrMobileDebuggerOptions.remoteBrowserBridge).toBeUndefined();
+        expect(browser?.inspectUri).toBe('ws://127.0.0.1:6300/{browserInspectUriPath}');
+        expect(browser?.port).toBe(6200);
     });
 
-    test('Blazor infers missing assets and program for the generated browser;x64 child', async () => {
+    test('Blazor infers missing assets and program for the generated CoreCLR child', async () => {
         const configuration = await createBlazorManagedConfiguration();
         const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
             folder,
@@ -471,26 +565,30 @@ describe('Browser debug configuration', () => {
         expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
             ip: '127.0.0.1',
             port: 6002,
-            platform: 'browser;x64',
+            platform: `browser;${process.arch}`,
             isServer: false,
             appUrl: 'http://localhost:5000',
-            remoteBrowserBridge: expect.objectContaining({
-                browserPort: 6002,
-            }),
             assetsPath: path.dirname(program),
+            token: expect.any(String),
         });
         expect(resolved?.program).toBe(program);
         expect(workspaceProvider.getNet9WasmAssetsPathAndProgram).toHaveBeenCalledWith(folder);
     });
 
-    test.each(['browser', 'browser;x64', 'x64;browser'])(
+    test.each(['browser;x64', 'x64;browser', 'browser;arm64'])(
         'Direct CoreCLR configuration infers assets for platform %s',
         async (platform) => {
             const configuration: vscode.DebugConfiguration = {
                 name: 'Direct CoreCLR',
                 type: 'coreclr_wasm',
                 request: 'launch',
-                coreClrMobileDebuggerOptions: { platform, remoteBrowserBridge },
+                coreClrMobileDebuggerOptions: {
+                    ip: '127.0.0.1',
+                    port: 6200,
+                    platform,
+                    isServer: false,
+                    appUrl: 'http://localhost:5000',
+                },
             };
             const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
                 folder,
@@ -498,31 +596,37 @@ describe('Browser debug configuration', () => {
             );
 
             expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
-                platform,
-                remoteBrowserBridge,
+                ip: '127.0.0.1',
+                port: 6200,
+                platform: `browser;${platform.includes('arm64') ? 'arm64' : 'x64'}`,
+                isServer: false,
+                appUrl: 'http://localhost:5000',
                 assetsPath: path.dirname(program),
             });
             expect(resolved?.program).toBe(program);
-            expect(resolved?.debugServer).toBe(4711);
+            expect(resolved?.debugServer).toBeUndefined();
         }
     );
 
     test.each([undefined, 0, 65536, 1.5, '6100'])(
-        'Direct CoreCLR browser configuration rejects invalid relay port %s',
-        async (relayPort) => {
+        'Direct CoreCLR browser configuration rejects invalid DevTools port %s',
+        async (port) => {
             const configuration: vscode.DebugConfiguration = {
                 name: 'Direct CoreCLR',
                 type: 'coreclr_wasm',
                 request: 'launch',
                 coreClrMobileDebuggerOptions: {
+                    ip: '127.0.0.1',
+                    port,
                     platform: 'browser;x64',
-                    remoteBrowserBridge: relayPort === undefined ? undefined : { ...remoteBrowserBridge, relayPort },
+                    isServer: false,
+                    appUrl: 'http://localhost:5000',
                 },
             };
 
             await expect(
                 workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(folder, configuration)
-            ).rejects.toThrow('coreClrMobileDebuggerOptions.remoteBrowserBridge.relayPort');
+            ).rejects.toThrow('coreClrMobileDebuggerOptions.port');
         }
     );
 
@@ -532,7 +636,14 @@ describe('Browser debug configuration', () => {
             type: 'coreclr_wasm',
             request: 'launch',
             program,
-            coreClrMobileDebuggerOptions: { platform: 'browser;x64', assetsPath, remoteBrowserBridge },
+            coreClrMobileDebuggerOptions: {
+                ip: '127.0.0.1',
+                port: 6200,
+                platform: 'browser;x64',
+                isServer: false,
+                appUrl: 'http://localhost:5000',
+                assetsPath,
+            },
         };
         const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
             folder,
@@ -545,47 +656,40 @@ describe('Browser debug configuration', () => {
     });
 
     test.each(['android;x64', 'notbrowser;x64', '', undefined])(
-        'Direct CoreCLR configuration does not treat platform %s as browser',
+        'Direct CoreCLR browser configuration rejects unsupported platform %s',
         async (platform) => {
             const configuration: vscode.DebugConfiguration = {
                 name: 'Other platform',
                 type: 'coreclr_wasm',
                 request: 'launch',
-                coreClrMobileDebuggerOptions: { platform },
+                coreClrMobileDebuggerOptions: {
+                    ip: '127.0.0.1',
+                    port: 6200,
+                    platform,
+                    isServer: false,
+                    appUrl: 'http://localhost:5000',
+                },
             };
-            const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
-                folder,
-                configuration
-            );
-
-            expect(resolved?.debugServer).toBeUndefined();
-            expect(resolved?.coreClrMobileDebuggerOptions.assetsPath).toBeUndefined();
+            await expect(
+                workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(folder, configuration)
+            ).rejects.toThrow('coreClrMobileDebuggerOptions.platform');
             expect(workspaceProvider.getNet9WasmAssetsPathAndProgram).not.toHaveBeenCalled();
         }
     );
 
     test.each(['browser', 'browser;x64'])(
-        'Mono configuration converts platform %s to CoreCLR without duplicating architecture',
+        'Mono configuration for a CoreCLR project fails with migration guidance (%s)',
         async (platform) => {
             const configuration: vscode.DebugConfiguration = {
                 name: 'Converted CoreCLR',
                 type: 'monovsdbg_wasm',
                 request: 'launch',
                 program,
-                monoDebuggerOptions: { platform, assetsPath, remoteBrowserBridge },
+                monoDebuggerOptions: { platform, assetsPath, port: 6200, isServer: true },
             };
-            const resolved = await workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(
-                folder,
-                configuration
-            );
-
-            expect(resolved?.type).toBe('coreclr_wasm');
-            expect(resolved?.monoDebuggerOptions).toBeUndefined();
-            expect(resolved?.coreClrMobileDebuggerOptions).toEqual({
-                platform: 'browser;x64',
-                assetsPath,
-                remoteBrowserBridge,
-            });
+            await expect(
+                workspaceProvider.resolveDebugConfigurationWithSubstitutedVariables(folder, configuration)
+            ).rejects.toThrow('Use a coreclr_wasm configuration');
         }
     );
 
@@ -606,5 +710,6 @@ describe('Browser debug configuration', () => {
         expect(resolved?.coreClrMobileDebuggerOptions).toBeUndefined();
         expect(resolved?.monoDebuggerOptions).toEqual({ platform: 'browser', assetsPath: path.dirname(program) });
         expect(resolved?.program).toBe(program);
+        expect(resolved?.debugServer).toBeUndefined();
     });
 });

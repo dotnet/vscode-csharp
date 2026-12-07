@@ -54,7 +54,13 @@ export function registerRazorEndpoints(
     initializeRazorToStringOverrides();
     registerCohostingEndpoints();
 
-    context.subscriptions.push(BlazorDebugConfigurationProvider.register(outputChannel, vscode));
+    context.subscriptions.push(
+        BlazorDebugConfigurationProvider.register(
+            outputChannel,
+            vscode,
+            context.extensionMode === vscode.ExtensionMode.Development
+        )
+    );
     context.subscriptions.push(ShowGeneratedDocumentCommand.register(roslynLanguageServer));
 
     const languageConfiguration = new RazorLanguageConfiguration();

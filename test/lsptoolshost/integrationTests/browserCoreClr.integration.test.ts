@@ -290,7 +290,7 @@ testPrototype('The selected browser workload attaches and completes its requeste
                             const input = document.querySelector(${JSON.stringify(workload.entry.selector)});
                             const table = input?.closest("table");
                             const rows = table ? [...table.querySelectorAll("tbody tr")].map(row => row.querySelector("td")?.innerText ?? "") : [];
-                            return JSON.stringify({time:Date.now(),value:input?.value,href:input?.href,location:location.href,rows,allRowsMatch:rows.length>0 && rows.every(row => row.toLowerCase().includes(${JSON.stringify(workload.entry.text?.toLowerCase() ?? '')})),expectedRows:${JSON.stringify(workload.entry.expectedRows ?? [])}});
+                            return JSON.stringify({time:Date.now(),value:input?.value,href:input?.href,location:location.href,rows,expectedRows:${JSON.stringify(workload.entry.expectedRows ?? [])}});
                         })()`
                     );
                     fs.writeFileSync(

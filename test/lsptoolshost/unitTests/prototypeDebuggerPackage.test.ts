@@ -49,13 +49,14 @@ afterEach(() => {
     fs.rmSync(root, { recursive: true });
 });
 
-function factory() {
+function factory(allowPrototypeDebugger = false) {
     return new DebugAdapterExecutableFactory(
         new CoreClrDebugUtil(root),
         platform,
         new EventStream(),
         { runtimeDependencies: [] },
-        root
+        root,
+        allowPrototypeDebugger
     );
 }
 function session(type = 'coreclr_wasm', port: unknown = 4711): vscode.DebugSession {
@@ -71,27 +72,28 @@ function session(type = 'coreclr_wasm', port: unknown = 4711): vscode.DebugSessi
 }
 test('explicit producer package connects via descriptor without local .debugger markers', async () => {
     process.env.VSCODE_CSHARP_WASMDBG_CONCORD = root;
-    expect(await factory().createDebugAdapterDescriptor(session(), undefined)).toMatchObject({
+    expect(await factory(true).createDebugAdapterDescriptor(session(), undefined)).toMatchObject({
         port: 4711,
         host: '127.0.0.1',
     });
     expect(fs.existsSync(path.join(root, '.debugger'))).toBe(false);
     expect(() => validatePrototypeDebuggerPackage('relative/package', platform)).toThrow('absolute');
     fs.unlinkSync(path.join(root, 'libvsdebugeng.impl.dylib'));
-    await expect(factory().createDebugAdapterDescriptor(session(), undefined)).rejects.toThrow();
+    await expect(factory(true).createDebugAdapterDescriptor(session(), undefined)).rejects.toThrow();
 });
 test('external package rejects an absent or invalid debugServer instead of downloading or spawning', async () => {
     process.env.VSCODE_CSHARP_WASMDBG_CONCORD = root;
     for (const port of [0, 65536, '4711', null]) {
-        await expect(factory().createDebugAdapterDescriptor(session('coreclr_wasm', port), undefined)).rejects.toThrow(
-            'debugServer'
-        );
+        await expect(
+            factory(true).createDebugAdapterDescriptor(session('coreclr_wasm', port), undefined)
+        ).rejects.toThrow('debugServer');
     }
 });
 test('ordinary sessions and non-opted-in browser sessions retain packaged debugger checks', async () => {
     delete process.env.VSCODE_CSHARP_WASMDBG_CONCORD;
     await expect(factory().createDebugAdapterDescriptor(session(), undefined)).rejects.toThrow('downloading packages');
     process.env.VSCODE_CSHARP_WASMDBG_CONCORD = root;
+    await expect(factory().createDebugAdapterDescriptor(session(), undefined)).rejects.toThrow('downloading packages');
     await expect(factory().createDebugAdapterDescriptor(session('coreclr'), undefined)).rejects.toThrow(
         'downloading packages'
     );

@@ -155,28 +155,19 @@ export class BaseVsDbgConfigurationProvider implements vscode.DebugConfiguration
                 }
             }
         }
-        if (
-            (debugConfiguration.type === 'monovsdbg_wasm' || debugConfiguration.type === 'coreclr_wasm') &&
-            (debugConfiguration.monoDebuggerOptions?.platform?.split(';').includes('browser') ||
-                debugConfiguration.coreClrMobileDebuggerOptions?.platform?.split(';').includes('browser')) &&
-            this.isDotnetWorkspaceConfigurationProvider()
-        ) {
+        const isWasmBrowserConfiguration =
+            debugConfiguration.type === 'coreclr_wasm' ||
+            (debugConfiguration.type === 'monovsdbg_wasm' &&
+                debugConfiguration.monoDebuggerOptions?.platform?.split(';').includes('browser'));
+        if (isWasmBrowserConfiguration && this.isDotnetWorkspaceConfigurationProvider()) {
             if (debugConfiguration.type === 'monovsdbg_wasm') {
                 const useCoreClr = await BlazorDebugConfigurationProvider.isCoreClrRuntime(folder?.uri.fsPath ?? '');
                 if (useCoreClr) {
-                    debugConfiguration.type = 'coreclr_wasm';
-                    debugConfiguration.coreClrMobileDebuggerOptions = debugConfiguration.monoDebuggerOptions;
-                    delete debugConfiguration.monoDebuggerOptions;
-                    const platform = debugConfiguration.coreClrMobileDebuggerOptions.platform;
-                    if (!platform.split(';').includes('x64')) {
-                        debugConfiguration.coreClrMobileDebuggerOptions.platform = `${platform};x64`;
-                    }
+                    throw new Error(
+                        'This project uses CoreCLR WebAssembly. Use a coreclr_wasm configuration with coreClrMobileDebuggerOptions.port set to the browser DevTools port.'
+                    );
                 }
             }
-
-            // TODO: temporary - remove before merging. Connects to a locally running
-            // Concord debug adapter (debugServer) instead of spawning the packaged one.
-            debugConfiguration.debugServer ??= 4711;
 
             const debuggerOptions =
                 debugConfiguration.type === 'coreclr_wasm'
@@ -184,12 +175,49 @@ export class BaseVsDbgConfigurationProvider implements vscode.DebugConfiguration
                     : debugConfiguration.monoDebuggerOptions;
 
             if (debugConfiguration.type === 'coreclr_wasm') {
-                const relayPort = debuggerOptions.remoteBrowserBridge?.relayPort;
-                if (!Number.isInteger(relayPort) || relayPort < 1 || relayPort > 65535) {
+                if (!debuggerOptions || typeof debuggerOptions !== 'object') {
+                    throw new Error('CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.');
+                }
+                if (
+                    !Number.isInteger(debuggerOptions.port) ||
+                    debuggerOptions.port < 1 ||
+                    debuggerOptions.port > 65535
+                ) {
                     throw new Error(
-                        'CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.remoteBrowserBridge.relayPort to be an integer from 1 through 65535.'
+                        'CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.port to be the browser DevTools port (an integer from 1 through 65535).'
                     );
                 }
+                if (typeof debuggerOptions.ip !== 'string' || debuggerOptions.ip.length === 0) {
+                    throw new Error('CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.ip.');
+                }
+                if (typeof debuggerOptions.appUrl !== 'string' || debuggerOptions.appUrl.length === 0) {
+                    throw new Error('CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.appUrl.');
+                }
+                const compatibilityBridge = debuggerOptions.remoteBrowserBridge;
+                if (
+                    compatibilityBridge !== undefined &&
+                    (!compatibilityBridge ||
+                        !Number.isInteger(compatibilityBridge.relayPort) ||
+                        compatibilityBridge.relayPort < 1 ||
+                        compatibilityBridge.relayPort > 65535 ||
+                        compatibilityBridge.relayPort === debuggerOptions.port ||
+                        (compatibilityBridge.browserPort !== undefined &&
+                            compatibilityBridge.browserPort !== debuggerOptions.port))
+                ) {
+                    throw new Error(
+                        'CoreCLR WebAssembly compatibility relay requires a distinct relayPort and, if supplied, a browserPort matching the DevTools port.'
+                    );
+                }
+                const platformParts =
+                    typeof debuggerOptions.platform === 'string' ? debuggerOptions.platform.split(';') : [];
+                const architecture = platformParts.find((part: string) => part === 'x64' || part === 'arm64');
+                if (!platformParts.includes('browser') || !architecture) {
+                    throw new Error(
+                        'CoreCLR WebAssembly debugging requires coreClrMobileDebuggerOptions.platform in browser;x64 or browser;arm64 form.'
+                    );
+                }
+                debuggerOptions.platform = `browser;${architecture}`;
+                debuggerOptions.isServer = false;
             }
 
             if (folder && debuggerOptions.assetsPath == null) {

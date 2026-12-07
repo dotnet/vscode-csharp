@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import * as fs from 'fs';
 import * as path from 'path';
 import { ChildProcess, execFileSync } from 'child_process';
+import { once } from 'events';
 import {
     discoverExecutable,
     hostPlatform,
@@ -20,7 +21,12 @@ import {
     verifiedConcordExecutable,
 } from '../../../tasks/debugger/prototype/prototypeConfig';
 import { bundlePrototypeProvenance } from '../../../tasks/debugger/prototype/prototypeEvidence';
-import { ownedCleanupCommand, ownedSpawnOptions, stopOwned } from '../../../tasks/debugger/prototype/ownedProcesses';
+import {
+    OwnedProcesses,
+    ownedCleanupCommand,
+    ownedSpawnOptions,
+    stopOwned,
+} from '../../../tasks/debugger/prototype/ownedProcesses';
 
 let fixture: string;
 beforeEach(() => {
@@ -310,23 +316,27 @@ describe('Prototype host and local configuration preflight', () => {
     });
     test('post-run cleanup verifies exact owned PIDs/groups and records failures without launching helpers', () => {
         const moduleFile = path.resolve('tasks/debugger/prototype/runStepCapabilities.js');
-        const code = `const fs=require('fs'),path=require('path');const {verifyCleanup}=require(${JSON.stringify(moduleFile)});const run=process.argv[1];process.kill=(pid)=>{if(process.argv[2]==='alive')return true;const e=Error('gone');e.code='ESRCH';throw e;};verifyCleanup(run,{ports:{}},[{pid:123}]).then(()=>console.log(fs.readFileSync(path.join(run,'post-cleanup-verification.json'),'utf8'))).catch(e=>{console.error(e);process.exitCode=1;});`;
+        const code = `const fs=require('fs'),path=require('path');const {verifyCleanup}=require(${JSON.stringify(moduleFile)});const run=process.argv[1],alive=process.argv[2]==='alive';process.kill=()=>{if(process.platform==='win32')throw Error('PID probe must not run on Windows');if(alive)return true;const e=Error('gone');e.code='ESRCH';throw e;};verifyCleanup(run,{ports:{}},[{pid:123,exitCode:alive?null:0,signalCode:null}]).then(()=>console.log(fs.readFileSync(path.join(run,'post-cleanup-verification.json'),'utf8'))).catch(e=>{console.error(e);process.exitCode=1;});`;
         const passed = write('clean/fixture');
         const failed = write('unclean/fixture');
         const result = JSON.parse(
             execFileSync(process.execPath, ['-e', code, path.dirname(passed), 'gone'], { encoding: 'utf8' })
         );
-        expect(result.processes).toEqual([
-            { pid: 123, exists: false },
-            { pid: -123, exists: false },
-        ]);
+        expect(result.processes).toEqual(
+            process.platform === 'win32'
+                ? [{ pid: 123, jobDrained: true }]
+                : [
+                      { pid: 123, exists: false },
+                      { pid: -123, exists: false },
+                  ]
+        );
         expect(() =>
             execFileSync(process.execPath, ['-e', code, path.dirname(failed), 'alive'], { stdio: 'pipe' })
         ).toThrow();
         expect(
             JSON.parse(fs.readFileSync(path.join(path.dirname(failed), 'post-cleanup-verification.json'), 'utf8'))
                 .failures
-        ).toHaveLength(2);
+        ).toHaveLength(process.platform === 'win32' ? 1 : 2);
     });
     test('source provenance keeps immutable bases and verified local patches inside each result', () => {
         const f = configFixture();
@@ -380,11 +390,8 @@ describe('Prototype host and local configuration preflight', () => {
     });
 });
 describe('Owned native process cleanup selection (no process launched)', () => {
-    test('Windows selects an exact PID tree and never shell/name matching', () => {
-        expect(ownedCleanupCommand('win32', 123, true)).toEqual({
-            command: 'taskkill',
-            args: ['/PID', '123', '/T', '/F'],
-        });
+    test('Windows cannot select a process tree by PID', () => {
+        expect(() => ownedCleanupCommand('win32', 123, true)).toThrow('Unsupported');
         expect(ownedSpawnOptions('win32')).toEqual({ detached: false, windowsHide: true, shell: false });
     });
     test('Unix targets only a newly detached owned process group', () => {
@@ -401,3 +408,52 @@ describe('Owned native process cleanup selection (no process launched)', () => {
         expect(kill).toHaveBeenCalledWith(-123, 'SIGKILL');
     });
 });
+
+const windowsTest = process.platform === 'win32' ? test : test.skip;
+windowsTest.each([false, true])(
+    'Windows job drains a no-port descendant when the user stops the launcher or the helper exits (natural=%s)',
+    async (natural) => {
+        const owned = new OwnedProcesses();
+        const descendant = `
+            require('fs').writeFileSync(process.argv[1], String(process.pid));
+            setInterval(() => {}, 1000);
+        `;
+        const leader = `
+            const fs = require('fs');
+            const file = process.argv[1];
+            const child = require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(descendant)}, file], {
+                detached: true, stdio: 'ignore', windowsHide: true
+            });
+            child.unref();
+            const timer = setInterval(() => {
+                if (!fs.existsSync(file)) return;
+                console.log('descendant created', JSON.stringify(process.argv[2]));
+                clearInterval(timer);
+                if (${natural}) process.exit(23);
+            }, 25);
+            setInterval(() => {}, 1000);
+        `;
+        const pidFile = path.join(fixture, 'descendant with spaces.pid');
+        const argument = 'embedded "quote" and trailing backslash\\';
+        const child = owned.spawn(process.execPath, ['-e', leader, pidFile, argument]);
+        const closed = once(child, 'close');
+        try {
+            const [output] = await Promise.race([
+                once(child.stdout!, 'data'),
+                closed.then(() => {
+                    throw new Error('Windows job launcher exited before its helper reported readiness.');
+                }),
+            ]);
+            expect(output.toString()).toContain(`descendant created ${JSON.stringify(argument)}`);
+            if (natural) {
+                await expect(closed).resolves.toEqual([23, null]);
+            }
+            await owned.stop();
+            const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+            expect(() => process.kill(pid, 0)).toThrow('ESRCH');
+        } finally {
+            await owned.stop().finally(() => owned.dispose());
+        }
+    },
+    20000
+);

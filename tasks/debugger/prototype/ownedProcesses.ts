@@ -3,19 +3,17 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 
-import { ChildProcess, execFile, spawn } from 'child_process';
-import { promisify } from 'util';
+import { ChildProcess, spawn, SpawnOptions } from 'child_process';
+import { existsSync } from 'fs';
+import * as path from 'path';
 
 export function ownedCleanupCommand(
     platform: string,
     pid: number,
     force: boolean
-): { command: string; args: string[] } | { group: number; signal: 'SIGTERM' | 'SIGKILL' } {
+): { group: number; signal: 'SIGTERM' | 'SIGKILL' } {
     if (!Number.isInteger(pid) || pid < 1) {
         throw new Error('Owned cleanup requires an exact positive PID.');
-    }
-    if (platform === 'win32') {
-        return { command: 'taskkill', args: ['/PID', String(pid), '/T', ...(force ? ['/F'] : [])] };
     }
     if (platform !== 'darwin' && platform !== 'linux') {
         throw new Error(`Unsupported owned-process cleanup platform: ${platform}`);
@@ -27,62 +25,108 @@ export function ownedSpawnOptions(platform: string) {
     return { detached: platform !== 'win32', windowsHide: true, shell: false };
 }
 
+const jobFailureExitCode = 1879048193;
+
+function quoteWindowsArgument(argument: string): string {
+    return `"${argument.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&')}"`;
+}
+
+function spawnWindowsJob(command: string, args: string[], options: SpawnOptions): ChildProcess {
+    const systemRoot = process.env.SystemRoot;
+    if (!systemRoot || !path.isAbsolute(systemRoot) || !path.isAbsolute(command)) {
+        throw new Error('Owned Windows launch requires absolute SystemRoot and helper executable paths.');
+    }
+    const shell = path.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+    const launcher = path.join(__dirname, 'windowsOwnedProcess.ps1');
+    const script = existsSync(launcher)
+        ? launcher
+        : path.resolve(__dirname, '../../../../tasks/debugger/prototype/windowsOwnedProcess.ps1');
+    const stdio = Array.isArray(options.stdio) ? options.stdio : [options.stdio, options.stdio, options.stdio];
+    return spawn(shell, ['-NoProfile', '-NonInteractive', '-File', script], {
+        ...options,
+        ...ownedSpawnOptions('win32'),
+        stdio: ['pipe', stdio[1] ?? 'pipe', stdio[2] ?? 'pipe'],
+        env: {
+            ...(options.env ?? process.env),
+            VSCODE_CSHARP_OWNED_PROCESS_LAUNCH: JSON.stringify({
+                application: command,
+                commandLine: [command, ...args].map(quoteWindowsArgument).join(' '),
+            }),
+        },
+    });
+}
+
+export function windowsJobStopped(child: ChildProcess): boolean {
+    return Number.isInteger(child.exitCode) && child.exitCode !== jobFailureExitCode && child.signalCode === null;
+}
+
+const windowsJobClosed = new WeakMap<ChildProcess, Promise<void>>();
+
 export async function stopOwned(child: ChildProcess, platform = process.platform): Promise<void> {
     if (!child.pid) {
         return;
     }
-    const exited = child.exitCode !== null || child.signalCode !== null;
-    // A POSIX group can retain descendants after its leader exits; signal only our detached group.
-    async function terminate(force: boolean) {
-        const action = ownedCleanupCommand(platform, child.pid!, force);
-        if ('command' in action) {
-            if (exited) {
-                return;
-            }
-            try {
-                await promisify(execFile)(action.command, action.args, { windowsHide: true });
-            } catch (error) {
-                // Windowless console helpers refuse a non-forced taskkill; the bounded wait below escalates to /F.
-                if (force) {
-                    throw error;
-                }
-            }
-        } else {
-            try {
-                process.kill(action.group, action.signal);
-            } catch (error) {
-                if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
-                    throw error;
-                }
-            }
+    if (platform === 'win32') {
+        const closed = windowsJobClosed.get(child);
+        if (!closed || !child.stdin) {
+            throw new Error('Cannot clean up a Windows helper that was not launched in an owned Job Object.');
         }
-    }
-    await terminate(false);
-    if (exited) {
-        if (platform !== 'win32') {
-            await terminate(true);
+        child.stdin.destroy();
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                closed,
+                new Promise<never>((_, reject) => {
+                    timeout = setTimeout(() => {
+                        child.kill(); // Uses the launcher handle; closing it also closes the job.
+                        reject(new Error('Timed out waiting for the owned Windows Job Object to drain.'));
+                    }, 10000);
+                }),
+            ]);
+        } finally {
+            clearTimeout(timeout);
+        }
+        if (!windowsJobStopped(child)) {
+            throw new Error(
+                `Windows Job Object cleanup not confirmed (launcher ${child.exitCode}/${child.signalCode}).`
+            );
         }
         return;
     }
-    const closed = await new Promise<boolean>((resolve) => {
+
+    // A POSIX group can retain descendants after its leader exits; signal only our detached group.
+    const terminate = (force: boolean) => {
+        const { group, signal } = ownedCleanupCommand(platform, child.pid!, force);
+        try {
+            process.kill(group, signal);
+        } catch (error) {
+            if (!(error instanceof Error && 'code' in error && error.code === 'ESRCH')) {
+                throw error;
+            }
+        }
+    };
+    terminate(false);
+    if (child.exitCode !== null || child.signalCode !== null) {
+        terminate(true);
+        return;
+    }
+    await new Promise<void>((resolve) => {
         const onClose = () => {
             clearTimeout(timer);
-            resolve(true);
+            resolve();
         };
         const timer = setTimeout(() => {
             child.removeListener('close', onClose);
-            resolve(false);
+            resolve();
         }, 3000);
         child.once('close', onClose);
         if (child.exitCode !== null || child.signalCode !== null) {
             child.removeListener('close', onClose);
             clearTimeout(timer);
-            resolve(true);
+            resolve();
         }
     });
-    if (!closed || platform !== 'win32') {
-        await terminate(true);
-    }
+    terminate(true);
 }
 
 export class OwnedProcesses {
@@ -107,11 +151,17 @@ export class OwnedProcesses {
         process.once('SIGINT', this.signalHandler);
         process.once('SIGTERM', this.signalHandler);
     }
-    spawn(command: string, args: string[], options: Parameters<typeof spawn>[2] = {}) {
+    spawn(command: string, args: string[], options: SpawnOptions = {}) {
         if (this.interrupted || this.stopping) {
             throw new Error('Owned launcher is stopping; no new helpers may be spawned.');
         }
-        const child = spawn(command, args, { ...options, ...ownedSpawnOptions(process.platform) });
+        const child =
+            process.platform === 'win32'
+                ? spawnWindowsJob(command, args, options)
+                : spawn(command, args, { ...options, ...ownedSpawnOptions(process.platform) });
+        if (process.platform === 'win32') {
+            windowsJobClosed.set(child, new Promise<void>((resolve) => child.once('close', () => resolve())));
+        }
         child.on('error', (error) => console.error(`Owned helper ${command} could not start:`, error));
         this.children.push(child);
         return child;

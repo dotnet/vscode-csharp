@@ -189,7 +189,7 @@ describe('Debugger report identities and evidence', () => {
         }
         expect(relativeReportLink(directory, path.join(root, batch.directory, 'README.md'))).toBe('../README.md');
         const index = fs.readFileSync(path.join(root, 'README.md'), 'utf8');
-        expect(index).toContain(`${run.directory}/README.md`);
+        expect(index).toContain(relativeReportLink(root, path.join(root, run.directory, 'README.md')));
         expect(index).toContain('incomplete - allocation only');
         expect(index).toContain('havit 1 capability');
     });
@@ -253,6 +253,17 @@ describe('Observed report math and honest outcomes', () => {
         expect(pending.status).toBe('incomplete');
         expect(pending.distributions).toEqual({});
         expect(pending.acceptedDistributions.commandToStopMs?.n).toBe(2);
+    });
+    test('non-comparable passed step reports do not render or retain headline distributions', () => {
+        const m = metadata();
+        m.headlineMeasurementEnabled = false;
+        writeReport(root, m, samples);
+        const report = fs.readFileSync(path.join(root, m.directory, 'README.md'), 'utf8');
+        const saved = JSON.parse(fs.readFileSync(path.join(root, m.directory, 'report-metadata.json'), 'utf8'));
+
+        expect(report).toContain('No headline timing distribution');
+        expect(report).not.toContain('PASSED - measured steps');
+        expect(saved.distributions).toBeUndefined();
     });
     test('measurement gate requires an actual passed capability for the exact workload, host and hashes', () => {
         const batch = allocateReportDirectory(root, 'small', 'capability');

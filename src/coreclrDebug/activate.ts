@@ -36,8 +36,12 @@ export async function activate(
 
     const debugUtil = new CoreClrDebugUtil(context.extensionPath);
 
-    if (process.env.VSCODE_CSHARP_WASMDBG_CONCORD) {
-        validatePrototypeDebuggerPackage(process.env.VSCODE_CSHARP_WASMDBG_CONCORD, platformInformation);
+    const prototypeConcordPackage =
+        context.extensionMode === vscode.ExtensionMode.Development
+            ? process.env.VSCODE_CSHARP_WASMDBG_CONCORD
+            : undefined;
+    if (prototypeConcordPackage) {
+        validatePrototypeDebuggerPackage(prototypeConcordPackage, platformInformation);
     } else if (!CoreClrDebugUtil.existsSync(debugUtil.debugAdapterDir())) {
         const isValidArchitecture: boolean = await checkIsValidArchitecture(platformInformation, eventStream);
         // If this is a valid architecture, we should have had a debugger, so warn if we didn't, otherwise
@@ -104,7 +108,8 @@ export async function activate(
         platformInformation,
         eventStream,
         thisExtension.packageJSON,
-        thisExtension.extensionPath
+        thisExtension.extensionPath,
+        context.extensionMode === vscode.ExtensionMode.Development
     );
     /** 'clr' type does not have a intial configuration provider, but we need to register it to support the common debugger features listed in {@link BaseVsDbgConfigurationProvider} */
     context.subscriptions.push(
@@ -285,14 +290,19 @@ export class DebugAdapterExecutableFactory implements vscode.DebugAdapterDescrip
         private readonly platformInfo: PlatformInformation,
         private readonly eventStream: EventStream,
         private readonly packageJSON: any,
-        private readonly extensionPath: string
+        private readonly extensionPath: string,
+        private readonly allowPrototypeDebugger = false
     ) {}
 
     async createDebugAdapterDescriptor(
         _session: vscode.DebugSession,
         executable: vscode.DebugAdapterExecutable | undefined
     ): Promise<vscode.DebugAdapterDescriptor> {
-        if (_session.type === 'coreclr_wasm' && process.env.VSCODE_CSHARP_WASMDBG_CONCORD) {
+        if (
+            this.allowPrototypeDebugger &&
+            _session.type === 'coreclr_wasm' &&
+            process.env.VSCODE_CSHARP_WASMDBG_CONCORD
+        ) {
             validatePrototypeDebuggerPackage(process.env.VSCODE_CSHARP_WASMDBG_CONCORD, this.platformInfo);
             const port = _session.configuration.debugServer;
             if (!Number.isInteger(port) || port < 1024 || port > 65535) {

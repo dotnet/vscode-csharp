@@ -44,24 +44,13 @@ interface ProjectDebugTargetFrameworkInfo {
     availableTargetFrameworks: FrameworkInfo[];
 }
 
-interface RemoteBrowserBridgeConfiguration {
-    relayPort: number;
-    browserPort: number;
-    targetId?: string;
-}
-
-interface ReservedLoopbackPort {
-    port: number;
-    release(): Promise<void>;
-}
-
 interface FrameworkInfo {
     framework: string;
     displayName: string;
 }
 
 interface NativeBrowserBridgeOptions {
-    enabled?: boolean;
+    adapterSupportsReadyEvent?: boolean;
     browserPort?: number;
     targetId?: string;
     preloadLocalMetadata?: boolean;
@@ -80,8 +69,11 @@ interface ManagedBrowserDebugConfiguration {
     app: vscode.DebugConfiguration;
     inspectUri: string;
     portBrowserDebug: number;
-    nativeBridgeReadiness?: Promise<{ inspectUri: string; browserPort: number }>;
     releaseRelayPort?: () => Promise<void>;
+    nativeBridgeReadiness?: {
+        promise: Promise<{ inspectUri: string; browserPort: number }>;
+        cancel(error: Error): void;
+    };
 }
 
 const targetFrameworkServiceDescriptor: ServiceRpcDescriptor = Object.freeze(
@@ -115,11 +107,16 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
     constructor(
         private readonly logger: vscode.LogOutputChannel,
-        private readonly vscodeType: typeof vscode
+        private readonly vscodeType: typeof vscode,
+        private readonly allowPrototypeOverrides = false
     ) {}
 
-    public static register(logger: vscode.LogOutputChannel, vscodeType: typeof vscode) {
-        const provider = new BlazorDebugConfigurationProvider(logger, vscodeType);
+    public static register(
+        logger: vscode.LogOutputChannel,
+        vscodeType: typeof vscode,
+        allowPrototypeOverrides = false
+    ) {
+        const provider = new BlazorDebugConfigurationProvider(logger, vscodeType, allowPrototypeOverrides);
         const disposables: vscode.Disposable[] = [];
 
         disposables.push(vscodeType.debug.registerDebugConfigurationProvider('blazorwasm', provider));
@@ -368,14 +365,28 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         const debugConfigurations: vscode.DebugConfiguration[] = [];
         const projectPath = BlazorDebugConfigurationProvider.resolveProjectPath(folder, configuration);
         const nativeBridge = configuration.nativeBrowserBridge as NativeBrowserBridgeOptions | undefined;
-        const useVSDbg =
-            nativeBridge?.enabled === true || (await BlazorDebugConfigurationProvider.useVSDbg(projectPath));
+        const useCoreClr = await BlazorDebugConfigurationProvider.isCoreClrRuntime(projectPath);
+        if (nativeBridge?.adapterSupportsReadyEvent === true && !useCoreClr) {
+            throw new Error('The native browser bridge is supported only for CoreCLR WebAssembly projects.');
+        }
+        const configBrowser = configuration.browser;
+        const browserType =
+            configBrowser === 'edge'
+                ? BlazorDebugConfigurationProvider.edgeBrowserType
+                : configBrowser === 'chrome'
+                  ? BlazorDebugConfigurationProvider.chromeBrowserType
+                  : await BlazorDebugConfigurationProvider.determineBrowserType();
+        if (!browserType) {
+            return debugConfigurations;
+        }
+
+        const useVSDbg = useCoreClr || (await BlazorDebugConfigurationProvider.useVSDbg(projectPath));
         let portBrowserDebug = -1;
         if (useVSDbg) {
             const managedDebugConfiguration = await this.createManagedDebugConfigurationOnBrowser(
                 configuration,
                 url,
-                projectPath,
+                useCoreClr,
                 cancellationToken
             );
             portBrowserDebug = managedDebugConfiguration.portBrowserDebug;
@@ -392,23 +403,21 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             };
 
             if (managedDebugConfiguration.nativeBridgeReadiness) {
-                const startResult = startManagedDebugging().then(
-                    async () => new Promise<never>(() => undefined),
-                    async (error) => Promise.reject(error)
-                );
-                const ready = await Promise.race([managedDebugConfiguration.nativeBridgeReadiness, startResult]);
+                const startResult = startManagedDebugging().then(async () => new Promise<never>(() => undefined));
+                let ready: { inspectUri: string; browserPort: number };
+                try {
+                    ready = await Promise.race([managedDebugConfiguration.nativeBridgeReadiness.promise, startResult]);
+                } catch (error) {
+                    managedDebugConfiguration.nativeBridgeReadiness.cancel(
+                        error instanceof Error ? error : new Error(String(error))
+                    );
+                    throw error;
+                }
                 inspectUri = ready.inspectUri;
                 portBrowserDebug = ready.browserPort;
             } else if (managedDebugConfiguration.releaseRelayPort) {
                 await managedDebugConfiguration.releaseRelayPort();
-                void startManagedDebugging().catch((error) => {
-                    this.logger.error(
-                        '[DEBUGGER] Error when launching Blazor managed debug configuration: ',
-                        error as Error
-                    );
-                });
-                inspectUri = managedDebugConfiguration.inspectUri;
-            } else if (managedDebugConfiguration.app.type === 'coreclr_wasm') {
+                // Older adapters can wait for the browser during launch, so let js-debug start it concurrently.
                 void startManagedDebugging().catch((error) => {
                     this.logger.error(
                         '[DEBUGGER] Error when launching Blazor managed debug configuration: ',
@@ -417,20 +426,16 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                 });
                 inspectUri = managedDebugConfiguration.inspectUri;
             } else {
-                await startManagedDebugging();
+                try {
+                    await startManagedDebugging();
+                } catch (error) {
+                    this.logger.error(
+                        '[DEBUGGER] Error when launching Blazor managed debug configuration: ',
+                        error as Error
+                    );
+                }
                 inspectUri = managedDebugConfiguration.inspectUri;
             }
-        }
-
-        const configBrowser = configuration.browser;
-        const browserType =
-            configBrowser === 'edge'
-                ? BlazorDebugConfigurationProvider.edgeBrowserType
-                : configBrowser === 'chrome'
-                  ? BlazorDebugConfigurationProvider.chromeBrowserType
-                  : await BlazorDebugConfigurationProvider.determineBrowserType();
-        if (!browserType) {
-            return debugConfigurations;
         }
 
         const browser: vscode.DebugConfiguration = {
@@ -539,20 +544,15 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
     private async createManagedDebugConfigurationOnBrowser(
         configuration: vscode.DebugConfiguration,
         url: string,
-        projectPath: string,
+        useCoreClr: boolean,
         cancellationToken?: vscode.CancellationToken
     ): Promise<ManagedBrowserDebugConfiguration> {
-        const useCoreClr = await BlazorDebugConfigurationProvider.isCoreClrRuntime(projectPath);
-        const nativeBridge = configuration.nativeBrowserBridge as NativeBrowserBridgeOptions | undefined;
-        const useNativeBridge = nativeBridge?.enabled === true;
-        if (useNativeBridge && !useCoreClr) {
-            throw new Error('The native browser bridge is supported only for CoreCLR WebAssembly projects.');
-        }
+        const nativeBridge = (configuration.nativeBrowserBridge as NativeBrowserBridgeOptions | undefined) ?? {};
+        const useNativeBridge = nativeBridge.adapterSupportsReadyEvent === true;
 
         let inspectUriRet = '';
         let portICorDebug = -1;
         let portBrowserDebug: number;
-        let nativeBridgeReadiness: ManagedBrowserDebugConfiguration['nativeBridgeReadiness'];
         let nativeBrowserDebuggerOptions:
             | {
                   token: string;
@@ -561,12 +561,9 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
               }
             | undefined;
         let localMetadataPreloadToken: string | undefined;
-        let relayPort: ReservedLoopbackPort | undefined;
-
         if (useNativeBridge) {
             portBrowserDebug =
                 nativeBridge.browserPort ?? (await BlazorDebugConfigurationProvider.findAvailableBrowserPort());
-            BlazorDebugConfigurationProvider.validateBrowserPort(portBrowserDebug);
             const token = randomBytes(24).toString('hex');
             nativeBrowserDebuggerOptions = {
                 token,
@@ -576,29 +573,29 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             if (nativeBridge.preloadLocalMetadata === true) {
                 localMetadataPreloadToken = randomBytes(24).toString('hex');
             }
-            nativeBridgeReadiness = this.waitForNativeBrowserBridge(
-                token,
-                localMetadataPreloadToken,
-                portBrowserDebug,
-                nativeBridge.readinessTimeout ?? configuration.timeout ?? 30000,
-                cancellationToken
-            );
         } else {
+            if (useCoreClr && !existsSync(BlazorDebugConfigurationProvider.getWebAssemblyWebBridgePath())) {
+                throw new Error(
+                    'CoreCLR WebAssembly debugging requires BrowserDebugHost unless the adapter supports native bridge readiness.'
+                );
+            }
             [inspectUriRet, portICorDebug, portBrowserDebug] =
-                await BlazorDebugConfigurationProvider.launchVsWebAssemblyBridge(configuration.url || url, useCoreClr);
-            relayPort = useCoreClr ? await BlazorDebugConfigurationProvider.reserveLoopbackPort() : undefined;
+                await BlazorDebugConfigurationProvider.launchVsWebAssemblyBridge(
+                    configuration.url || url,
+                    useCoreClr,
+                    this.allowPrototypeOverrides
+                );
+            if (useCoreClr && !inspectUriRet) {
+                throw new Error('BrowserDebugHost did not start for CoreCLR WebAssembly debugging.');
+            }
         }
 
         const cwd = configuration.cwd || '${workspaceFolder}';
         const args = configuration.hosted ? [] : ['run'];
-        const benchmarkDebugServer = Number(process.env.WASMDBG_DAP_SERVER_PORT ?? '4711');
         const app: vscode.DebugConfiguration = {
             name: MANAGED_DEBUG_NAME,
             type: useCoreClr ? 'coreclr_wasm' : 'monovsdbg_wasm',
             request: 'launch',
-            // TODO: temporary - remove before merging. Connects to a locally running
-            // Concord debug adapter (debugServer) instead of spawning the packaged one.
-            debugServer: benchmarkDebugServer,
             args,
             cwd,
             cascadeTerminateToConfigurations: [ONLY_JS_DEBUG_NAME, SERVER_APP_NAME, JS_DEBUG_NAME],
@@ -606,38 +603,32 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             ...(localMetadataPreloadToken ? { localMetadataPreloadToken } : {}),
         };
 
-        let inspectUri = inspectUriRet;
+        const appUrl = configuration.url || url;
         const debuggerOptions = {
             ip: '127.0.0.1',
             port: useCoreClr ? portBrowserDebug : portICorDebug,
-            platform: useCoreClr ? 'browser;x64' : 'browser',
+            platform: useCoreClr ? `browser;${process.arch}` : 'browser',
             isServer: !useCoreClr,
         };
         if (useCoreClr) {
+            BlazorDebugConfigurationProvider.validateBrowserPort(portBrowserDebug);
             const configuredOptions = configuration.dotNetConfig?.coreClrMobileDebuggerOptions;
-            const configuredBridge = configuredOptions?.remoteBrowserBridge as
-                Partial<RemoteBrowserBridgeConfiguration> | undefined;
+            const {
+                remoteBrowserBridge: compatibilityBridge,
+                targetId: configuredTargetId,
+                ...coreClrOptions
+            } = configuredOptions ?? {};
             const targetId =
-                configuredBridge?.targetId ??
+                configuredTargetId ??
+                (useNativeBridge ? nativeBridge.targetId : compatibilityBridge?.targetId) ??
                 (configuration.browserConfig?.targetId as string | undefined) ??
                 (configuration.targetId as string | undefined);
-            if (relayPort) {
-                inspectUri = `ws://127.0.0.1:${relayPort.port}/ws-proxy?browser={browserInspectUri}`;
-            }
             app.coreClrMobileDebuggerOptions = {
-                ...app.coreClrMobileDebuggerOptions,
+                ...coreClrOptions,
                 ...debuggerOptions,
                 ...nativeBrowserDebuggerOptions,
-                ...(relayPort
-                    ? {
-                          appUrl: configuration.url || url,
-                          remoteBrowserBridge: {
-                              relayPort: relayPort.port,
-                              browserPort: portBrowserDebug,
-                              ...(targetId ? { targetId } : {}),
-                          } satisfies RemoteBrowserBridgeConfiguration,
-                      }
-                    : {}),
+                appUrl,
+                ...(useNativeBridge && targetId ? { targetId } : {}),
             };
             if (typeof app.program === 'string') {
                 const symbolOptions = app.symbolOptions ?? {};
@@ -645,6 +636,23 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                 app.symbolOptions = {
                     ...symbolOptions,
                     searchPaths: [...searchPaths, path.dirname(app.program)],
+                };
+            }
+            if (!useNativeBridge) {
+                if (app.coreClrMobileDebuggerOptions.token !== undefined) {
+                    throw new Error('A CoreCLR browser readiness token requires native adapter support.');
+                }
+                const relayPort = await BlazorDebugConfigurationProvider.reserveLoopbackPort();
+                app.coreClrMobileDebuggerOptions.remoteBrowserBridge = {
+                    relayPort: relayPort.port,
+                    browserPort: portBrowserDebug,
+                    ...(targetId ? { targetId } : {}),
+                };
+                return {
+                    app,
+                    inspectUri: `ws://127.0.0.1:${relayPort.port}/ws-proxy?browser={browserInspectUri}`,
+                    portBrowserDebug,
+                    releaseRelayPort: relayPort.release,
                 };
             }
         } else {
@@ -659,30 +667,39 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
         return {
             app,
-            inspectUri,
+            inspectUri: inspectUriRet,
             portBrowserDebug,
-            nativeBridgeReadiness,
-            releaseRelayPort: relayPort === undefined ? undefined : async () => relayPort.release(),
+            nativeBridgeReadiness: nativeBrowserDebuggerOptions
+                ? this.waitForNativeBrowserBridge(
+                      nativeBrowserDebuggerOptions.token,
+                      localMetadataPreloadToken,
+                      portBrowserDebug,
+                      nativeBridge.readinessTimeout ?? configuration.timeout ?? 30000,
+                      cancellationToken
+                  )
+                : undefined,
         };
     }
 
-    private async waitForNativeBrowserBridge(
+    private waitForNativeBrowserBridge(
         bridgeToken: string,
         metadataToken: string | undefined,
         expectedBrowserPort: number,
         timeoutMilliseconds: number,
         cancellationToken?: vscode.CancellationToken
-    ): Promise<{ inspectUri: string; browserPort: number }> {
+    ): { promise: Promise<{ inspectUri: string; browserPort: number }>; cancel(error: Error): void } {
         if (!Number.isFinite(timeoutMilliseconds) || timeoutMilliseconds <= 0) {
             throw new Error('The native browser bridge readiness timeout must be greater than zero.');
         }
 
-        return new Promise((resolve, reject) => {
+        let cancel: (error: Error) => void = () => undefined;
+        const promise = new Promise<{ inspectUri: string; browserPort: number }>((resolve, reject) => {
             let completed = false;
             let metadataReady = metadataToken === undefined;
             let bridgeReady: { inspectUri: string; browserPort: number } | undefined;
             let managedSession: vscode.DebugSession | undefined;
             const disposables: vscode.Disposable[] = [];
+            let lateStartTimeout: NodeJS.Timeout | undefined;
             const timeout = setTimeout(
                 () => finish(new Error(`Native browser bridge readiness timed out after ${timeoutMilliseconds} ms.`)),
                 timeoutMilliseconds
@@ -690,22 +707,38 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
             const dispose = () => {
                 clearTimeout(timeout);
+                if (lateStartTimeout) {
+                    clearTimeout(lateStartTimeout);
+                }
                 for (const disposable of disposables) {
                     disposable.dispose();
                 }
+            };
+            const stopManagedSession = (session: vscode.DebugSession) => {
+                void Promise.resolve(this.vscodeType.debug.stopDebugging(session)).catch((error: Error) =>
+                    this.logger.error('[DEBUGGER] Could not stop the native browser bridge session: ', error)
+                );
             };
             const finish = (error?: Error) => {
                 if (completed) {
                     return;
                 }
                 completed = true;
-                dispose();
                 if (error) {
+                    clearTimeout(timeout);
                     if (managedSession) {
-                        void this.vscodeType.debug.stopDebugging(managedSession);
+                        stopManagedSession(managedSession);
+                        dispose();
+                    } else {
+                        for (const disposable of disposables.slice(1)) {
+                            disposable.dispose();
+                        }
+                        lateStartTimeout = setTimeout(() => disposables[0]?.dispose(), timeoutMilliseconds);
+                        lateStartTimeout.unref?.();
                     }
                     reject(error);
                 } else if (bridgeReady) {
+                    dispose();
                     resolve(bridgeReady);
                 }
             };
@@ -715,12 +748,19 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                 }
             };
 
-            disposables.push(
-                this.vscodeType.debug.onDidStartDebugSession((session) => {
-                    if (session.configuration.coreClrMobileDebuggerOptions?.token === bridgeToken) {
+            const startListener = this.vscodeType.debug.onDidStartDebugSession((session) => {
+                if (session.configuration.coreClrMobileDebuggerOptions?.token === bridgeToken) {
+                    if (completed) {
+                        stopManagedSession(session);
+                        clearTimeout(lateStartTimeout);
+                        startListener.dispose();
+                    } else {
                         managedSession = session;
                     }
-                }),
+                }
+            });
+            disposables.push(
+                startListener,
                 this.vscodeType.debug.onDidTerminateDebugSession((session) => {
                     if (session.configuration.coreClrMobileDebuggerOptions?.token === bridgeToken) {
                         finish(
@@ -730,7 +770,11 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                 }),
                 this.vscodeType.debug.onDidReceiveDebugSessionCustomEvent((event) => {
                     const body = event.body as NativeBrowserBridgeReadyBody | undefined;
-                    if (event.event === 'dotnet/localMetadataReady' && body && body.token === metadataToken) {
+                    if (
+                        event.event === 'dotnet/localMetadataReady' &&
+                        metadataToken !== undefined &&
+                        body?.token === metadataToken
+                    ) {
                         if (body.success !== true) {
                             finish(new Error(body.error || 'Native local metadata preload failed.'));
                             return;
@@ -768,16 +812,24 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                     finish(new Error('Native browser bridge preparation was canceled.'));
                 }
             }
+            cancel = (error) => finish(error);
         });
+        return { promise, cancel };
     }
 
     private static validateBrowserPort(port: number): void {
         if (!Number.isInteger(port) || port < 1 || port > 65535) {
-            throw new Error('The native browser bridge port must be an integer between 1 and 65535.');
+            throw new Error('The browser DevTools port must be an integer between 1 and 65535.');
         }
     }
 
     private static async findAvailableBrowserPort(): Promise<number> {
+        const reservation = await BlazorDebugConfigurationProvider.reserveLoopbackPort();
+        await reservation.release();
+        return reservation.port;
+    }
+
+    private static async reserveLoopbackPort(): Promise<{ port: number; release(): Promise<void> }> {
         return new Promise((resolve, reject) => {
             const server = net.createServer();
             server.unref();
@@ -789,53 +841,21 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
                     reject(new Error('Unable to allocate a native browser debugging port.'));
                     return;
                 }
-                server.close((error) => {
-                    if (error) {
-                        reject(error);
-                    } else {
-                        resolve(address.port);
-                    }
+                resolve({
+                    port: address.port,
+                    release: async () =>
+                        new Promise((done, fail) => server.close((error) => (error ? fail(error) : done()))),
                 });
             });
         });
-    }
-
-    private static async reserveLoopbackPort(): Promise<ReservedLoopbackPort> {
-        const reservation = net.createServer();
-        await new Promise<void>((resolve, reject) => {
-            reservation.once('error', reject);
-            reservation.listen(0, '127.0.0.1', () => {
-                reservation.off('error', reject);
-                resolve();
-            });
-        });
-        const address = reservation.address();
-        if (address === null || typeof address === 'string' || address.port < 1 || address.port > 65535) {
-            reservation.close();
-            throw new Error('Failed to reserve a valid loopback relay port.');
-        }
-
-        let released = false;
-        return {
-            port: address.port,
-            release: async () => {
-                if (released) {
-                    return;
-                }
-                released = true;
-                await new Promise<void>((resolve, reject) =>
-                    reservation.close((error) => (error ? reject(error) : resolve()))
-                );
-            },
-        };
     }
 
     /**
      * Acquires the dotnet runtime path from the .NET Runtime extension,
      * falling back to the global dotnet if the extension is unavailable.
      */
-    private static async acquireDotnetPath(): Promise<string> {
-        const prototypeDotnet = process.env.VSCODE_CSHARP_WASMDBG_DOTNET;
+    private static async acquireDotnetPath(allowPrototypeOverrides: boolean): Promise<string> {
+        const prototypeDotnet = allowPrototypeOverrides ? process.env.VSCODE_CSHARP_WASMDBG_DOTNET : undefined;
         if (prototypeDotnet !== undefined) {
             if (!path.isAbsolute(prototypeDotnet) || !statSync(prototypeDotnet).isFile()) {
                 throw new Error('Configured prototype dotnet must be an existing absolute native executable path.');
@@ -881,9 +901,10 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
     private static async launchVsWebAssemblyBridge(
         urlStr: string,
-        useCoreClr: boolean
+        useCoreClr: boolean,
+        allowPrototypeOverrides: boolean
     ): Promise<[string, number, number]> {
-        const dotnetPath = await BlazorDebugConfigurationProvider.acquireDotnetPath();
+        const dotnetPath = await BlazorDebugConfigurationProvider.acquireDotnetPath(allowPrototypeOverrides);
         const devToolsUrl = `http://localhost:0`; // Browser debugging port address
         const spawnedProxyArgs = [
             `${BlazorDebugConfigurationProvider.getWebAssemblyWebBridgePath()}`,
@@ -899,13 +920,13 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             `${process.pid}`,
         ];
         const cpOptions: cp.SpawnOptionsWithoutStdio = {
-            detached: process.env.VSCODE_CSHARP_WASMDBG_DOTNET === undefined,
+            detached: !allowPrototypeOverrides,
             windowsHide: true,
             env: {
                 ...process.env,
                 DOTNET_ROOT: path.dirname(dotnetPath),
                 DOTNET_MULTILEVEL_LOOKUP: '0',
-                ...(process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR
+                ...(allowPrototypeOverrides && process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR
                     ? { WASMDBG_ARTIFACT_DIR: process.env.VSCODE_CSHARP_WASMDBG_ARTIFACT_DIR }
                     : {}),
             },
@@ -915,7 +936,7 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         let proxyBrowserPort = -1;
         let newUri = '';
         const spawnedProxy = cp.spawn(dotnetPath, spawnedProxyArgs, cpOptions);
-        const rawOutputPath = process.env.WASMDBG_PROXY_RAW_OUTPUT;
+        const rawOutputPath = allowPrototypeOverrides ? process.env.WASMDBG_PROXY_RAW_OUTPUT : undefined;
         const rawOutput = rawOutputPath ? createWriteStream(rawOutputPath, { flags: 'a' }) : undefined;
         const eventEmmiter = new EventEmitter();
         spawnedProxy.on('error', (err) => {
@@ -1150,15 +1171,13 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         return [];
     }
     private static async useVSDbg(projectPath: string): Promise<boolean> {
+        if (await BlazorDebugConfigurationProvider.isCoreClrRuntime(projectPath)) {
+            return true;
+        }
+
         const existWebAssemblyWebBridge = existsSync(BlazorDebugConfigurationProvider.getWebAssemblyWebBridgePath());
         if (!existWebAssemblyWebBridge) {
             return false;
-        }
-
-        // CoreCLR-based WASM projects have no Mono debugging path, so the VsWebAssemblyBridge
-        // must always be used for them, regardless of the `wasm.debug.useVSDbg` setting or TFM.
-        if (await BlazorDebugConfigurationProvider.isCoreClrRuntime(projectPath)) {
-            return true;
         }
 
         const wasmConfig = vscode.workspace.getConfiguration('csharp');
@@ -1190,8 +1209,11 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
 
         if (useVSDbg) {
             const useCoreClr = await BlazorDebugConfigurationProvider.isCoreClrRuntime(projectPath);
+            if (useCoreClr) {
+                return ['', -1, -1];
+            }
             const [inspectUri, portICorDebug, portBrowserDebug] =
-                await BlazorDebugConfigurationProvider.launchVsWebAssemblyBridge(urlStr, useCoreClr);
+                await BlazorDebugConfigurationProvider.launchVsWebAssemblyBridge(urlStr, false, false);
 
             return [inspectUri, portICorDebug, portBrowserDebug];
         }
@@ -1199,10 +1221,6 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
     }
 
     public static async determineBrowserType(): Promise<string | undefined> {
-        // TODO: temporarily force Chrome for local testing/repro; revert before merge.
-        return BlazorDebugConfigurationProvider.chromeBrowserType;
-
-        // eslint-disable-next-line no-unreachable
         // There was no browser specified by the user, so we will do some auto-detection to find a browser,
         // favoring Edge if multiple valid options are installed.
         const edgeBrowserFinder = new EdgeBrowserFinder(process.env, promises);
