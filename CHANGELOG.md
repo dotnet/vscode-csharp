@@ -4,6 +4,27 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.15.x
+* Update Roslyn to 5.15.0-1.26609.1 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+  * Fix type inference in base primary constructor arguments (PR: [#86610](https://github.com/dotnet/roslyn/pull/86610))
+  * Prevent IDE0071 from producing invalid interpolation format clauses (PR: [#86751](https://github.com/dotnet/roslyn/pull/86751))
+  * Improve syntax highlighting for file-based app directives (PR: [#86493](https://github.com/dotnet/roslyn/pull/86493))
+  * Load multi-targeted projects when `TargetFrameworks` contains whitespace or empty entries (PR: [#86633](https://github.com/dotnet/roslyn/pull/86633))
+  * Offer Razor `@...` completions only when directive attributes are available (PR: [#86642](https://github.com/dotnet/roslyn/pull/86642))
+  * Keep diagnostics when a help link is invalid (PR: [#86736](https://github.com/dotnet/roslyn/pull/86736))
+  * Honor the language server log level for brokered service traces (PR: [#86741](https://github.com/dotnet/roslyn/pull/86741))
+  * Preserve Razor completion insertion text when merging completion lists (PR: [#86728](https://github.com/dotnet/roslyn/pull/86728))
+  * Fix a crash when using Fix All on nested unreachable code (PR: [#86717](https://github.com/dotnet/roslyn/pull/86717))
+  * Hide diagnostic fixes when multiple members are selected (PR: [#86635](https://github.com/dotnet/roslyn/pull/86635))
+  * Hide type refactorings when only members are selected (PR: [#86634](https://github.com/dotnet/roslyn/pull/86634))
+  * Prevent disabled SDK analyzers from reappearing when projects load from cache (PR: [#86643](https://github.com/dotnet/roslyn/pull/86643))
+  * Load cached project files correctly across drives and UNC shares (PR: [#86706](https://github.com/dotnet/roslyn/pull/86706))
+  * Place missing-brace diagnostics correctly after incremental parsing (PR: [#86582](https://github.com/dotnet/roslyn/pull/86582))
+  * Improve Razor hover and completion documentation formatting (PR: [#86588](https://github.com/dotnet/roslyn/pull/86588))
+  * Fix Razor HTML formatting for end tags that do not add indentation (PR: [#86482](https://github.com/dotnet/roslyn/pull/86482))
+  * Remove unused imports from extracted Razor components (PR: [#86618](https://github.com/dotnet/roslyn/pull/86618))
+  * Reduce Razor editor delays after method-body edits (PR: [#86641](https://github.com/dotnet/roslyn/pull/86641))
+  * Infer the nullability of `ref var` locals from their targets (PR: [#86478](https://github.com/dotnet/roslyn/pull/86478))
+  * Fix Hot Reload on ARM64 (PR: [#86317](https://github.com/dotnet/roslyn/pull/86317))
 
 # 11.13.x
 
