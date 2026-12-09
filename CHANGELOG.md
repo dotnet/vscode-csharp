@@ -4,7 +4,7 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.15.x
-* Update Roslyn to 5.15.0-1.26609.1 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+* Update Roslyn to 5.15.0-1.26609.1 (PR: [#10036](https://github.com/dotnet/vscode-csharp/pull/10036))
   * Fix type inference in base primary constructor arguments (PR: [#86610](https://github.com/dotnet/roslyn/pull/86610))
   * Prevent IDE0071 from producing invalid interpolation format clauses (PR: [#86751](https://github.com/dotnet/roslyn/pull/86751))
   * Improve syntax highlighting for file-based app directives (PR: [#86493](https://github.com/dotnet/roslyn/pull/86493))
