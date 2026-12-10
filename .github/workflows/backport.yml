@@ -15,7 +15,7 @@ permissions:
 jobs:
   backport:
     if: ${{ contains(github.event.comment.body, '/backport to') || github.event_name == 'schedule' }}
-    uses: dotnet/arcade/.github/workflows/backport-base.yml@a41280025cf493207b2c676e03ff5e4f1ce17683 # main
+    uses: dotnet/arcade/.github/workflows/backport-base.yml@1d2f2cdccb5cd8857073d0e0ea27a4d57d6bd080 # main
     with:
       pr_description_template: |
         Backport of #%source_pr_number% to %target_branch%
