@@ -4,7 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import * as vscode from 'vscode';
 import { expect } from '@jest/globals';
-import { restartLanguageServer, waitForExpectedResult } from './integrationHelpers';
+import { restartLanguageServer, waitForExpectedResult, waitForServerOperationsAsync } from './integrationHelpers';
+import { CSharpExtensionExports } from '../../../src/csharpExtensionExports';
 
 function sortDiagnostics(diagnostics: vscode.Diagnostic[]): vscode.Diagnostic[] {
     return diagnostics.sort((a, b) => {
@@ -43,22 +44,36 @@ export async function waitForExpectedDiagnostics(
     );
 }
 
+export const diagnosticSettingNames = [
+    'dotnet.backgroundAnalysis.compilerDiagnosticsScope',
+    'dotnet.backgroundAnalysis.analyzerDiagnosticsScope',
+    'dotnet.diagnostics.reportInformationAsHint',
+];
+
 export async function setDiagnosticSettings(options: {
     compilerScope: string;
     analyzerScope: string;
     reportInformationAsHint: boolean;
 }): Promise<void> {
     const dotnetConfig = vscode.workspace.getConfiguration('dotnet');
+    const hintChanged =
+        dotnetConfig.get<boolean>('diagnostics.reportInformationAsHint') !== options.reportInformationAsHint;
     await dotnetConfig.update('backgroundAnalysis.compilerDiagnosticsScope', options.compilerScope);
     await dotnetConfig.update('backgroundAnalysis.analyzerDiagnosticsScope', options.analyzerScope);
     await dotnetConfig.update('diagnostics.reportInformationAsHint', options.reportInformationAsHint);
 
-    // Restart the language server to ensure diagnostics are reported with the correct configuration.
-    // While in normal user scenarios it isn't necessary to restart the server to pickup diagnostic config changes,
-    // we need to do it in integration tests for two reasons:
-    //  1. We don't know when the server finishes processing the config change (its sent as a notification from client -> server).
-    //  2. Even if we processed the config change, the VSCode API does not provide a way to re-request diagnostics after the config change.
-    await restartLanguageServer();
+    if (hintChanged) {
+        // The client maps Information to Hint only when the server returns a full report.
+        // This setting does not affect the server, so the server sends no refresh, and existing results keep the old mapping.
+        await restartLanguageServer();
+        return;
+    }
+
+    // A scope change makes the server ask the client to refresh diagnostics.
+    // 'LanguageServer' waits for the server to apply the configuration change.
+    // 'DiagnosticService' waits until the client has acknowledged the refresh request.
+    const exports = vscode.extensions.getExtension<CSharpExtensionExports>('ms-dotnettools.csharp')!.exports;
+    await waitForServerOperationsAsync(exports, ['LanguageServer', 'DiagnosticService']);
 }
 
 export function getCode(diagnostic: vscode.Diagnostic): string {

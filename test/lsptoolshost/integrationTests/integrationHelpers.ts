@@ -14,7 +14,7 @@ import { EOL, platform } from 'os';
 import { describe, expect, test } from '@jest/globals';
 import { WaitForAsyncOperationsRequest } from './testHooks';
 
-function getCSharpExtension(): vscode.Extension<CSharpExtensionExports> {
+export function getCSharpExtension(): vscode.Extension<CSharpExtensionExports> {
     const csharpExtension = vscode.extensions.getExtension<CSharpExtensionExports>('ms-dotnettools.csharp');
     if (!csharpExtension) {
         throw new Error('Failed to find installation of ms-dotnettools.csharp');
@@ -47,12 +47,15 @@ export async function ensureCSharpExtensionActivated(): Promise<CSharpExtensionE
     return csharpExtension.exports;
 }
 
+/**
+ * Activates the extension and restarts an already running server.
+ * Use this only in suites that need a server without projects loaded by earlier suites.
+ */
 export async function resetCSharpTestWorkspace(): Promise<CSharpExtensionExports> {
     const csharpExtension = getCSharpExtension();
     let shouldRestart = false;
     if (!usingDevKit()) {
         await testAssetWorkspace.restoreLspToolsHostAsync();
-        // A previous suite may have changed configuration or loaded projects outside the default solution.
         shouldRestart = csharpExtension.isActive;
     }
 
@@ -63,8 +66,45 @@ export async function resetCSharpTestWorkspace(): Promise<CSharpExtensionExports
     return exports;
 }
 
-// Existing suites retain their reset-on-activation behavior until explicitly migrated.
-export const activateCSharpExtension = resetCSharpTestWorkspace;
+/**
+ * Activates the extension and waits for the server to finish queued work.
+ * Suites that change settings must restore them with {@link restoreWorkspaceSettingsAsync}.
+ * Suites that load projects outside the default solution must restart the server when they finish.
+ */
+export async function activateCSharpExtension(): Promise<CSharpExtensionExports> {
+    const csharpExtension = getCSharpExtension();
+    let restoreRan = false;
+    if (!usingDevKit()) {
+        restoreRan = await testAssetWorkspace.restoreLspToolsHostAsync();
+    }
+
+    const wasActive = csharpExtension.isActive;
+    const exports = await ensureCSharpExtensionActivated();
+    if (restoreRan && wasActive) {
+        // A restore rewrites project.assets.json files. The server learns about them through file watchers,
+        // and a wait request cannot observe file events that have not arrived yet.
+        await restartLanguageServer();
+        return exports;
+    }
+
+    await waitForServerOperationsAsync(exports, ['LanguageServer', 'Workspace']);
+    return exports;
+}
+
+/**
+ * Removes the given settings from the workspace, then waits for the server to process the change.
+ */
+export async function restoreWorkspaceSettingsAsync(settingNames: string[]): Promise<void> {
+    const config = vscode.workspace.getConfiguration();
+    for (const name of settingNames) {
+        await config.update(name, undefined, vscode.ConfigurationTarget.Workspace);
+    }
+
+    const csharpExtension = getCSharpExtension();
+    if (csharpExtension.isActive) {
+        await waitForServerOperationsAsync(csharpExtension.exports, ['LanguageServer']);
+    }
+}
 
 export function usingDevKit(): boolean {
     return vscode.workspace.getConfiguration().get<boolean>('dotnet.preferCSharpExtension') !== true;
@@ -336,6 +376,23 @@ function isLinux() {
 }
 
 export async function waitForAllAsyncOperationsAsync(exports: CSharpExtensionExports): Promise<void> {
+    await waitForServerOperationsAsync(exports, []);
+}
+
+/**
+ * Waits until the server has no pending work for the given operations. An empty array waits for all operations.
+ * 'LanguageServer' covers LSP requests and notifications the server has received, including configuration changes.
+ * 'Workspace' covers project loads. 'DiagnosticService' covers diagnostic refresh requests sent to the client.
+ * Await any VS Code setting update before you call this, so that its notification is sent first.
+ */
+export async function waitForServerOperationsAsync(
+    exports: CSharpExtensionExports,
+    operations: string[]
+): Promise<void> {
     const source = new vscode.CancellationTokenSource();
-    await exports.experimental.sendServerRequest(WaitForAsyncOperationsRequest.type, { operations: [] }, source.token);
+    try {
+        await exports.experimental.sendServerRequest(WaitForAsyncOperationsRequest.type, { operations }, source.token);
+    } finally {
+        source.dispose();
+    }
 }

@@ -7,8 +7,13 @@ import * as vscode from 'vscode';
 import { describe, test, expect, beforeAll, afterAll } from '@jest/globals';
 import testAssetWorkspace from './testAssets/testAssetWorkspace';
 import { AnalysisSetting } from '../../../src/lsptoolshost/diagnostics/buildDiagnosticsService';
-import { getCode, setDiagnosticSettings, waitForExpectedDiagnostics } from './diagnosticsHelpers';
-import { activateCSharpExtension, describeIfCSharp } from './integrationHelpers';
+import {
+    diagnosticSettingNames,
+    getCode,
+    setDiagnosticSettings,
+    waitForExpectedDiagnostics,
+} from './diagnosticsHelpers';
+import { activateCSharpExtension, describeIfCSharp, restoreWorkspaceSettingsAsync } from './integrationHelpers';
 
 // Restarting the server is required for these tests, but not supported with C# Dev Kit.
 describeIfCSharp(`Workspace Diagnostic Tests`, () => {
@@ -17,6 +22,7 @@ describeIfCSharp(`Workspace Diagnostic Tests`, () => {
     });
 
     afterAll(async () => {
+        await restoreWorkspaceSettingsAsync(diagnosticSettingNames);
         await testAssetWorkspace.cleanupWorkspace();
     });
 
