@@ -4,6 +4,18 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
+* Update Roslyn to 5.15.0-1.26611.3 (PR: [#10041](https://github.com/dotnet/vscode-csharp/pull/10041))
+  * Clarify IDE0380 when an unsafe modifier needs safety documentation (PR: [#86734](https://github.com/dotnet/roslyn/pull/86734))
+  * Remove unsafe-expression warnings for pointers and `sizeof` with managed types (PR: [#86773](https://github.com/dotnet/roslyn/pull/86773))
+  * Disallow capturing inline arrays by taking their address (PR: [#86325](https://github.com/dotnet/roslyn/pull/86325))
+  * Report unsafe-expression diagnostics correctly (PR: [#86292](https://github.com/dotnet/roslyn/pull/86292))
+  * Stop suggesting `required` for uninitialized non-nullable events (PR: [#82424](https://github.com/dotnet/roslyn/pull/82424))
+  * Fix Razor Extract Component for selections that contain HTML and C# (PR: [#86660](https://github.com/dotnet/roslyn/pull/86660))
+  * Show Razor snippets at the end of a file (PR: [#86659](https://github.com/dotnet/roslyn/pull/86659))
+  * Improve project loading performance and project removal reliability (PR: [#86785](https://github.com/dotnet/roslyn/pull/86785))
+  * Find references in doc comments that follow matching regular comments (PR: [#86771](https://github.com/dotnet/roslyn/pull/86771))
+  * Remove the extra space before unsafe-expression parentheses when formatting (PR: [#86780](https://github.com/dotnet/roslyn/pull/86780))
+  * Offer `.foreach` snippets for pattern-based enumerables and honor `var` preferences (PR: [#86638](https://github.com/dotnet/roslyn/pull/86638))
 
 # 11.15.x
 * Update Roslyn to 5.15.0-1.26609.1 (PR: [#10036](https://github.com/dotnet/vscode-csharp/pull/10036))
