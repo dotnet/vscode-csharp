@@ -4,7 +4,7 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
-* Update Roslyn to 5.15.0-1.26611.3 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+* Update Roslyn to 5.15.0-1.26611.3 (PR: [#10041](https://github.com/dotnet/vscode-csharp/pull/10041))
   * Clarify IDE0380 when an unsafe modifier needs safety documentation (PR: [#86734](https://github.com/dotnet/roslyn/pull/86734))
   * Remove unsafe-expression warnings for pointers and `sizeof` with managed types (PR: [#86773](https://github.com/dotnet/roslyn/pull/86773))
   * Disallow capturing inline arrays by taking their address (PR: [#86325](https://github.com/dotnet/roslyn/pull/86325))
