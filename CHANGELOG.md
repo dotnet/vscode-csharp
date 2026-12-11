@@ -3,6 +3,8 @@
 - Diagnostics related feature requests and improvements [#5951](https://github.com/dotnet/vscode-csharp/issues/5951)
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
+# 11.17.x
+
 # 11.15.x
 * Update Roslyn to 5.15.0-1.26609.1 (PR: [#10036](https://github.com/dotnet/vscode-csharp/pull/10036))
   * Fix type inference in base primary constructor arguments (PR: [#86610](https://github.com/dotnet/roslyn/pull/86610))
