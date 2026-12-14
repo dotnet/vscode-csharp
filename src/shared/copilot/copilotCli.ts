@@ -216,7 +216,11 @@ export async function runCopilotCli(
                     } else if (typeof error.code === 'number' || error.signal) {
                         const message = `Copilot CLI exited with code ${error.code}, signal ${error.signal}: ${stderr}`;
                         // Preserve the structured code because telemetry deliberately does not inspect error causes.
-                        const failure = Object.assign(new Error(message, { cause: error }), { code: error.code });
+                        // Keep stderr separate so callers can classify it without parsing the message.
+                        const failure = Object.assign(new Error(message, { cause: error }), {
+                            code: error.code,
+                            stderr,
+                        });
                         reject(failure);
                     } else {
                         reject(error);
