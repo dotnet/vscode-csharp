@@ -4,7 +4,7 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
-* Update Roslyn to 5.15.0-1.26614.1 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+* Update Roslyn to 5.15.0-1.26614.1 (PR: [#10047](https://github.com/dotnet/vscode-csharp/pull/10047))
   * Preserve the contents of multiline Razor attribute values when formatting (PR: [#86309](https://github.com/dotnet/roslyn/pull/86309))
   * Resolve .NET SDK paths when loading projects from the project cache (PR: [#86810](https://github.com/dotnet/roslyn/pull/86810))
   * Report CS8607 when assigning null to `[DisallowNull]` nullable value type members in object initializers (PR: [#86759](https://github.com/dotnet/roslyn/pull/86759))
