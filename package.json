@@ -41,7 +41,7 @@
     "workspace"
   ],
   "defaults": {
-    "roslyn": "5.15.0-1.26609.1",
+    "roslyn": "5.15.0-1.26611.3",
     "xamlTools": "18.14.12426.118",
     "testDiscovery": "11.0.59-g6f54c5"
   },
