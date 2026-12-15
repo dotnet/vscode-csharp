@@ -12,8 +12,8 @@ export enum AnalysisSetting {
 }
 
 export class BuildDiagnosticsService {
-    /** All the build results sent by the DevKit extension. */
-    private _allBuildDiagnostics: { [uri: string]: vscode.Diagnostic[] } = {};
+    /** All the build results sent by the DevKit extension, keyed by the canonical {@link vscode.Uri.fsPath} of each file. */
+    private _allBuildDiagnostics: { [fsPath: string]: vscode.Diagnostic[] } = {};
 
     /** The diagnostic results from build displayed by VS Code. When live diagnostics are available for a file, these are errors that only build knows about.
      * When live diagnostics aren't loaded for a file, then these are all of the diagnostics reported by the build.*/
@@ -28,13 +28,17 @@ export class BuildDiagnosticsService {
     }
 
     public async setBuildDiagnostics(buildDiagnostics: { [uri: string]: vscode.Diagnostic[] }, buildOnlyIds: string[]) {
-        this._allBuildDiagnostics = buildDiagnostics;
+        this._allBuildDiagnostics = {};
         const displayedBuildDiagnostics = new Array<[vscode.Uri, vscode.Diagnostic[]]>();
         const allDocuments = vscode.workspace.textDocuments;
 
-        for (const [uriPath, diagnosticList] of Object.entries(this._allBuildDiagnostics)) {
-            // Check if the document is open
+        for (const [uriPath, diagnosticList] of Object.entries(buildDiagnostics)) {
+            // Build output paths are not canonical (e.g. an uppercase Windows drive letter, which VS Code lowercases),
+            // so key by the same fsPath that _onFileOpened looks up.
             const uri = vscode.Uri.file(uriPath);
+            (this._allBuildDiagnostics[uri.fsPath] ??= []).push(...diagnosticList);
+
+            // Check if the document is open
             const document = allDocuments.find((d) => this.compareUri(d.uri, uri));
             const isDocumentOpen = document !== undefined ? !document.isClosed : false;
 
