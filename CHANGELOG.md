@@ -4,7 +4,10 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
-* Update Roslyn to 5.15.0-1.26614.1 (PR: [#10047](https://github.com/dotnet/vscode-csharp/pull/10047))
+* Update Roslyn to 5.15.0-1.26614.17 (PR: [#10047](https://github.com/dotnet/vscode-csharp/pull/10047))
+  * Keep the C# language server's MEF composition cache when Razor saves its cache (PR: [#86833](https://github.com/dotnet/roslyn/pull/86833))
+  * Allow attributes on union declaration case types (PR: [#86742](https://github.com/dotnet/roslyn/pull/86742))
+  * Drop .NET SDK analyzer references from cached project data when they can't be resolved (PR: [#86809](https://github.com/dotnet/roslyn/pull/86809))
   * Preserve the contents of multiline Razor attribute values when formatting (PR: [#86309](https://github.com/dotnet/roslyn/pull/86309))
   * Resolve .NET SDK paths when loading projects from the project cache (PR: [#86810](https://github.com/dotnet/roslyn/pull/86810))
   * Report CS8607 when assigning null to `[DisallowNull]` nullable value type members in object initializers (PR: [#86759](https://github.com/dotnet/roslyn/pull/86759))
