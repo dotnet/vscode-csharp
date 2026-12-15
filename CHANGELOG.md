@@ -4,6 +4,10 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
+* Update xamlTools to 18.15.12515.39 (PR: [#10046](https://github.com/dotnet/vscode-csharp/pull/10046))
+  * Retry XAML Hot Reload launch customizer registration and log failures (PR: AzDO#812930)
+  * Add diagnostics for XAML Hot Reload disconnects (PR: AzDO#814199)
+  * Auto-start the device Hot Reload session for MAUI apps (PR: AzDO#816542)
 * Update Roslyn to 5.15.0-1.26611.3 (PR: [#10041](https://github.com/dotnet/vscode-csharp/pull/10041))
   * Clarify IDE0380 when an unsafe modifier needs safety documentation (PR: [#86734](https://github.com/dotnet/roslyn/pull/86734))
   * Remove unsafe-expression warnings for pointers and `sizeof` with managed types (PR: [#86773](https://github.com/dotnet/roslyn/pull/86773))
