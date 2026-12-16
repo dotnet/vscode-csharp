@@ -4,6 +4,8 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
+* Update Roslyn to 5.15.0-1.26615.14 (PR: [#10051](https://github.com/dotnet/vscode-csharp/pull/10051))
+  * Only treat `[` as an enum member start when it can begin an attribute list (PR: [#86688](https://github.com/dotnet/roslyn/pull/86688))
 * Update Roslyn to 5.15.0-1.26614.17 (PR: [#10047](https://github.com/dotnet/vscode-csharp/pull/10047))
   * Keep the C# language server's MEF composition cache when Razor saves its cache (PR: [#86833](https://github.com/dotnet/roslyn/pull/86833))
   * Allow attributes on union declaration case types (PR: [#86742](https://github.com/dotnet/roslyn/pull/86742))
