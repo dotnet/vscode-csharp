@@ -42,7 +42,7 @@
   ],
   "defaults": {
     "roslyn": "5.15.0-1.26614.17",
-    "xamlTools": "18.14.12426.118",
+    "xamlTools": "18.15.12515.39",
     "testDiscovery": "11.0.59-g6f54c5"
   },
   "main": "./dist/extension",
