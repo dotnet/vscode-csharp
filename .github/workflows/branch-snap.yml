@@ -8,7 +8,7 @@ permissions:
 
 jobs:
   check-script:
-    uses: dotnet/arcade/.github/workflows/inter-branch-merge-base.yml@1d2f2cdccb5cd8857073d0e0ea27a4d57d6bd080 # main
+    uses: dotnet/arcade/.github/workflows/inter-branch-merge-base.yml@6f0eeed41d91c7534b8c654a881eb38277d3652d # main
     with:
       configuration_file_path: '.config/snap-flow.json'
       script_version: '042024f31f9f89422bc172362a04b5a51ac17df9'
