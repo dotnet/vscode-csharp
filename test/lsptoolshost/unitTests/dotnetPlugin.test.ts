@@ -203,6 +203,88 @@ describe('Copilot .NET plugin installation', () => {
         ]);
     });
 
+    test('continues when marketplace add reports already registered from the expected source', async () => {
+        const testFixture = fixture();
+        parse.mockReturnValueOnce([]);
+        let marketplaceListCount = 0;
+        run.mockImplementation(async (_runtime, args) => {
+            if (args[1] === 'marketplace' && args[2] === 'list') {
+                marketplaceListCount++;
+                return marketplaceListCount === 1
+                    ? '[]'
+                    : '[{"name":"dotnet-agent-skills","source":"GitHub: dotnet/skills","isDefault":false}]';
+            }
+            if (args[1] === 'marketplace' && args[2] === 'add') {
+                throw Object.assign(new Error('Marketplace already registered'), {
+                    code: 1,
+                    stderr: 'Marketplace "dotnet-agent-skills" already registered',
+                });
+            }
+            return cliOutput(args);
+        });
+
+        await expect(install(testFixture)).resolves.toBe('installed');
+        expect(run.mock.calls.map((call) => call[1])).toEqual([
+            ['--version'],
+            ['plugin', 'list'],
+            ['plugin', 'marketplace', 'list', '--json'],
+            ['plugin', 'marketplace', 'add', 'dotnet/skills'],
+            ['plugin', 'marketplace', 'list', '--json'],
+            ['plugin', 'install', 'dotnet@dotnet-agent-skills'],
+        ]);
+    });
+
+    test('reports a conflicting source after marketplace add reports already registered', async () => {
+        const testFixture = fixture();
+        parse.mockReturnValueOnce([]);
+        let marketplaceListCount = 0;
+        run.mockImplementation(async (_runtime, args) => {
+            if (args[1] === 'marketplace' && args[2] === 'list') {
+                marketplaceListCount++;
+                return marketplaceListCount === 1
+                    ? '[]'
+                    : '[{"name":"dotnet-agent-skills","source":"GitHub: example/skills","isDefault":false}]';
+            }
+            if (args[1] === 'marketplace' && args[2] === 'add') {
+                throw Object.assign(new Error('Marketplace already registered'), {
+                    code: 1,
+                    stderr: 'Marketplace "dotnet-agent-skills" already registered',
+                });
+            }
+            return cliOutput(args);
+        });
+
+        await expect(install(testFixture)).resolves.toBe('conflictingMarketplace');
+        expect(run).not.toHaveBeenCalledWith(
+            runtime,
+            ['plugin', 'install', 'dotnet@dotnet-agent-skills'],
+            expect.anything()
+        );
+    });
+
+    test('keeps the original add failure if already-registered marketplace is absent from the recheck', async () => {
+        const testFixture = fixture();
+        parse.mockReturnValueOnce([]);
+        run.mockImplementation(async (_runtime, args) => {
+            if (args[1] === 'marketplace' && args[2] === 'list') {
+                return '[]';
+            }
+            if (args[1] === 'marketplace' && args[2] === 'add') {
+                throw Object.assign(new Error('Marketplace already registered'), {
+                    code: 1,
+                    stderr: 'Marketplace "dotnet-agent-skills" already registered',
+                });
+            }
+            return cliOutput(args);
+        });
+
+        await expect(install(testFixture)).resolves.toBe('installFailed');
+        expect(testFixture.reporter.sendTelemetryErrorEvent.mock.calls[0][1]).toMatchObject({
+            operation: 'marketplaceAdd',
+            failureReason: 'alreadyRegistered',
+        });
+    });
+
     test('caches an unexpected marketplace source as a conflict', async () => {
         const testFixture = fixture();
         const { state, reporter } = testFixture;
@@ -263,6 +345,14 @@ describe('Copilot .NET plugin installation', () => {
 
         await expect(install(testFixture)).resolves.toBe('installed');
         expect(state.get(dotnetPluginCacheKey)).toMatchObject({ outcome: 'alreadyInstalled' });
+    });
+
+    test('reports an old bare version string as an incompatible CLI', async () => {
+        const testFixture = fixture();
+        run.mockResolvedValueOnce('0.0.339\nCommit: 66f4dfe\n');
+
+        await expect(install(testFixture)).resolves.toBe('incompatibleCli');
+        expect(testFixture.reporter.sendTelemetryErrorEvent).not.toHaveBeenCalled();
     });
 
     test.each(['private output', 'GitHub Copilot CLI invalid.'])(
@@ -598,8 +688,55 @@ describe('Copilot .NET plugin diagnostic telemetry', () => {
                 outcome: 'installFailed',
                 'error.name': 'Error',
                 exitCode: '23',
+                // Errors without stderr still get a fixed reason.
+                ...(operation === 'marketplaceAdd' ? { failureReason: 'other' } : {}),
             }
         );
+    });
+
+    test.each([
+        ['Marketplace "dotnet-agent-skills" already registered', 'alreadyRegistered'],
+        ['"git" is not installed or not found on PATH. Install git', 'gitNotFound'],
+        [
+            'Git cache I/O failed: The process cannot access the file because it is being used by another process. (os error 32)',
+            'fileInUse',
+        ],
+        [
+            "Command failed: git clone https://github.com/dotnet/skills.git C:\\Users\\private\nfatal: unable to access 'https://github.com/dotnet/skills.git/': Could not resolve host: github.com",
+            'hostNotResolved',
+        ],
+        [
+            'Command failed: git clone\nfatal: could not read Username for https://github.com: terminal prompts disabled',
+            'authFailed',
+        ],
+        ['Command failed: git clone\nfatal: unable to access: SSL certificate problem', 'tlsFailed'],
+        ['Command failed: git clone\nfatal: Failed to connect to github.com port 443', 'connectionFailed'],
+        ['Command failed: git clone C:\\Users\\private\nfatal: private', 'cloneFailed'],
+        ['private unexpected output', 'other'],
+    ])('classifies marketplace add stderr %j without sending it', async (stderr, failureReason) => {
+        const testFixture = fixture();
+        parse.mockReturnValue([]);
+        run.mockImplementation(async (_cli, args) => {
+            if (args[2] === 'add') {
+                throw Object.assign(new Error(`Copilot CLI exited with code 1: ${stderr}`), { code: 1, stderr });
+            }
+            return cliOutput(args);
+        });
+
+        await expect(install(testFixture)).resolves.toBe('installFailed');
+        expect(testFixture.reporter.sendTelemetryErrorEvent).toHaveBeenCalledWith(
+            TelemetryEventNames.CopilotDotnetPluginError,
+            {
+                stage: 'marketplace',
+                operation: 'marketplaceAdd',
+                cliSource: 'standalone',
+                outcome: 'installFailed',
+                'error.name': 'Error',
+                exitCode: '1',
+                failureReason,
+            }
+        );
+        expect(JSON.stringify(testFixture.reporter.sendTelemetryErrorEvent.mock.calls)).not.toContain('private');
     });
 
     test.each([

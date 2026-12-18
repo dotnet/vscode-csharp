@@ -41,8 +41,8 @@
     "workspace"
   ],
   "defaults": {
-    "roslyn": "5.15.0-1.26609.1",
-    "xamlTools": "18.14.12426.118",
+    "roslyn": "5.15.0-1.26615.14",
+    "xamlTools": "18.15.12515.39",
     "testDiscovery": "11.0.59-g6f54c5"
   },
   "main": "./dist/extension",
@@ -116,7 +116,7 @@
     "node-machine-id": "1.1.12",
     "ps-list": "7.2.0",
     "rxjs": "6.6.7",
-    "semver": "7.5.4",
+    "semver": "7.8.6",
     "vscode-html-languageservice": "^5.3.1",
     "vscode-languageclient": "10.0.0-next.20",
     "yauzl": "3.2.1"
@@ -149,7 +149,8 @@
     "typescript": "5.6.2",
     "typescript-eslint": "^8.65.0",
     "vscode-oniguruma": "^1.6.1",
-    "vscode-textmate": "^6.0.0"
+    "vscode-textmate": "^6.0.0",
+    "vscode-uri": "^3.1.0"
   },
   "overrides": {
     "@microsoft/servicehub-framework": {
