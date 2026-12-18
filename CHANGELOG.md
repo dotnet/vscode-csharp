@@ -3,6 +3,8 @@
 - Diagnostics related feature requests and improvements [#5951](https://github.com/dotnet/vscode-csharp/issues/5951)
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
+# 11.19.x
+
 # 11.17.x
 * Update Roslyn to 5.15.0-1.26615.14 (PR: [#10051](https://github.com/dotnet/vscode-csharp/pull/10051))
   * Only treat `[` as an enum member start when it can begin an attribute list (PR: [#86688](https://github.com/dotnet/roslyn/pull/86688))
