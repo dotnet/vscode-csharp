@@ -12,6 +12,9 @@ export class HoverFeature implements StaticFeature {
 
         // Opt declaration blocks into the C# TextMate hover grammar without changing documentation examples.
         Object.assign(hover, { _roslyn_supportsCSharpDeclarationMarkers: true });
+
+        // Let the server mark the exceptions section so it can be shown collapsed.
+        Object.assign(hover, { _roslyn_supportsCollapsibleExceptions: true });
     }
 
     public initialize(): void {}
