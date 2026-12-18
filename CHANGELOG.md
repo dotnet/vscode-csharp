@@ -4,7 +4,7 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.17.x
-* Update Roslyn to 5.16.0-1.26618.1 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+* Update Roslyn to 5.16.0-1.26618.1 (PR: [#10058](https://github.com/dotnet/vscode-csharp/pull/10058))
   * Resolve SDK analyzers and analysis-level configuration per target framework in cached multi-targeted projects (PR: [#86743](https://github.com/dotnet/roslyn/pull/86743))
   * Avoid restarting the .NET build host when it already uses the selected SDK (PR: [#86705](https://github.com/dotnet/roslyn/pull/86705))
   * Localize `.editorconfig` diagnostics consistently (PR: [#85776](https://github.com/dotnet/roslyn/pull/85776))
