@@ -40,6 +40,102 @@ jest.mock('../../../src/utils/getCSharpDevKit', () => ({
 
 const devKit = getCSharpDevKit();
 
+describe('Blazor WebAssembly launch', () => {
+    const originalUseVSDbg = BlazorDebugConfigurationProvider['useVSDbg'];
+    const originalLaunchBridge = BlazorDebugConfigurationProvider['launchVsWebAssemblyBridge'];
+
+    afterEach(() => {
+        BlazorDebugConfigurationProvider['useVSDbg'] = originalUseVSDbg;
+        BlazorDebugConfigurationProvider['launchVsWebAssemblyBridge'] = originalLaunchBridge;
+    });
+
+    test.each([
+        { name: 'Ctrl+F5 with VS debugging enabled', noDebug: true, useVSDbg: true },
+        { name: 'F5 with VS debugging enabled', noDebug: false, useVSDbg: true },
+        { name: 'F5 with legacy debugging', noDebug: undefined, useVSDbg: false },
+    ])('$name starts the server and browser with the requested debugging mode', async ({ noDebug, useVSDbg }) => {
+        const vsDebuggerEligibility = jest.fn<typeof originalUseVSDbg>().mockResolvedValue(useVSDbg);
+        const launchBridge = jest.fn<typeof originalLaunchBridge>().mockResolvedValue(['ws://localhost', 1234, 5678]);
+        BlazorDebugConfigurationProvider['useVSDbg'] = vsDebuggerEligibility;
+        BlazorDebugConfigurationProvider['launchVsWebAssemblyBridge'] = launchBridge;
+        const startDebugging = jest.fn<typeof vscode.debug.startDebugging>().mockResolvedValue(true);
+        const onDidStartDebugSession = jest
+            .fn<typeof vscode.debug.onDidStartDebugSession>()
+            .mockReturnValue({ dispose: jest.fn() });
+        const provider = new BlazorDebugConfigurationProvider(
+            vscode.window.createOutputChannel('Test', { log: true }),
+            {
+                ...vscode,
+                debug: {
+                    ...vscode.debug,
+                    startDebugging,
+                    onDidStartDebugSession,
+                    onDidTerminateDebugSession: () => ({ dispose: jest.fn() }),
+                },
+            }
+        );
+        const url = 'https://localhost:5002';
+        const app = await provider.resolveDebugConfiguration(undefined, {
+            type: 'blazorwasm',
+            request: 'launch',
+            name: 'Blazor',
+            browser: 'chrome',
+            url,
+            noDebug,
+            dotNetConfig: { noDebug: false },
+            browserConfig: { noDebug: false },
+        });
+
+        if (!app) {
+            throw new Error('Expected the Blazor provider to return a server configuration');
+        }
+        expect(app).toMatchObject({
+            type: 'coreclr',
+            request: 'launch',
+            program: 'dotnet',
+            args: ['run'],
+            noDebug: !!noDebug,
+        });
+
+        if (noDebug || !useVSDbg) {
+            expect(launchBridge).not.toHaveBeenCalled();
+            expect(startDebugging).not.toHaveBeenCalled();
+        } else {
+            expect(launchBridge).toHaveBeenCalledWith(url);
+            expect(startDebugging).toHaveBeenCalledWith(undefined, expect.objectContaining({ type: 'monovsdbg_wasm' }));
+        }
+        if (noDebug) {
+            expect(vsDebuggerEligibility).not.toHaveBeenCalled();
+        }
+
+        const serverSession: vscode.DebugSession = {
+            id: 'server',
+            type: 'coreclr',
+            name: app.name,
+            configuration: app,
+            workspaceFolder: undefined,
+            customRequest: async () => undefined,
+            getDebugProtocolBreakpoint: async () => undefined,
+        };
+        await onDidStartDebugSession.mock.calls[0][0](serverSession);
+        const browser = startDebugging.mock.lastCall?.[1];
+        expect(startDebugging).toHaveBeenLastCalledWith(
+            undefined,
+            expect.objectContaining({ type: 'chrome', request: 'launch', url, noDebug: !!noDebug }),
+            serverSession
+        );
+        if (noDebug) {
+            expect(browser).not.toHaveProperty('inspectUri');
+            expect(browser).not.toHaveProperty('port');
+        } else if (useVSDbg) {
+            expect(browser).toMatchObject({ inspectUri: 'ws://localhost', port: 5678 });
+        } else {
+            expect(browser).toHaveProperty('inspectUri', expect.stringContaining('/_framework/debug/ws-proxy'));
+            expect(browser).not.toHaveProperty('port');
+        }
+    });
+});
+
 describe('WebAssembly debug configuration resolution', () => {
     let folder: vscode.WorkspaceFolder;
     let client: ProjectDebugInformation;
