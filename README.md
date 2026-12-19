@@ -21,6 +21,12 @@ For more information you can:
 - [Follow our C# tutorial](https://code.visualstudio.com/docs/csharp/get-started) with step-by-step instructions for building a simple app.
 - Check out the [C# documentation](https://code.visualstudio.com/docs/languages/csharp) on the VS Code site for general information about using the extension.
 
+### Run tests for an edited range
+
+When using Roslyn without C# Dev Kit, add this binding to keybindings.json to pick an edit in the saved C# file and send its range to **Run Tests in Context**. The picker uses the built-in Git extension to compare the file with HEAD. It skips deletion-only edits and lets Roslyn resolve tests from the selected range.
+
+    { "key": "ctrl+alt+shift+t", "command": "dotnet.test.runTestsInContext", "args": { "pickChange": true }, "when": "editorLangId == csharp && isWorkspaceTrusted" }
+
 ## Found a Bug?
 To file a new issue, follow the instructions at https://github.com/dotnet/vscode-csharp/blob/main/SUPPORT.md.
 
