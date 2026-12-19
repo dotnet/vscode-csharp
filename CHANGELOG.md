@@ -6,6 +6,8 @@
 # 11.19.x
 
 # 11.17.x
+* Fix duplicate build diagnostics in the Problems panel when a file is opened after a build (PR: [#10045](https://github.com/dotnet/vscode-csharp/pull/10045))
+* Fix Copilot .NET plugin setup when another window registers the plugin marketplace first, and report older Copilot CLI versions as incompatible (PR: [#10028](https://github.com/dotnet/vscode-csharp/pull/10028))
 * Update Roslyn to 5.15.0-1.26615.14 (PR: [#10051](https://github.com/dotnet/vscode-csharp/pull/10051))
   * Only treat `[` as an enum member start when it can begin an attribute list (PR: [#86688](https://github.com/dotnet/roslyn/pull/86688))
 * Update Roslyn to 5.15.0-1.26614.17 (PR: [#10047](https://github.com/dotnet/vscode-csharp/pull/10047))
