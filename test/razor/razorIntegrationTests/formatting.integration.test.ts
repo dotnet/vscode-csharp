@@ -28,6 +28,7 @@ describe(`Razor Formatting ${testAssetWorkspace.description}`, function () {
     });
 
     afterAll(async () => {
+        await integrationHelpers.restoreWorkspaceSettingsAsync(['razor.format.enable', 'html.format.enable']);
         await testAssetWorkspace.cleanupWorkspace();
     });
 

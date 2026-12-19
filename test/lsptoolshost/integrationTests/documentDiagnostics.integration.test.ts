@@ -8,12 +8,18 @@ import { describe, test, beforeAll, afterAll, expect, beforeEach, afterEach } fr
 import testAssetWorkspace from './testAssets/testAssetWorkspace';
 import { AnalysisSetting } from '../../../src/lsptoolshost/diagnostics/buildDiagnosticsService';
 import path from 'path';
-import { getCode, setDiagnosticSettings, waitForExpectedDiagnostics } from './diagnosticsHelpers';
+import {
+    diagnosticSettingNames,
+    getCode,
+    setDiagnosticSettings,
+    waitForExpectedDiagnostics,
+} from './diagnosticsHelpers';
 import {
     activateCSharpExtension,
     closeAllEditorsAsync,
     describeIfCSharp,
     openFileInWorkspaceAsync,
+    restoreWorkspaceSettingsAsync,
 } from './integrationHelpers';
 
 // Restarting the server is required for these tests, but not supported with C# Dev Kit.
@@ -23,6 +29,7 @@ describeIfCSharp(`Document Diagnostics Tests`, () => {
     });
 
     afterAll(async () => {
+        await restoreWorkspaceSettingsAsync(diagnosticSettingNames);
         await testAssetWorkspace.cleanupWorkspace();
     });
 
