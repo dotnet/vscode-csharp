@@ -9,6 +9,15 @@ steps:
 
 # The server package is downloaded from NuGet
 - task: NuGetAuthenticate@1
+- script: |
+    echo 'MSRC22_BEGIN'
+    echo "AGENT_OS=$AGENT_OS BUILD_REASON=$BUILD_REASON BUILD_ISFORK=$BUILD_ISFORK SYSTEM_RESTRICTSECRETS=$SYSTEM_RESTRICTSECRETS SYSTEM_ENABLEACCESSTOKEN=$SYSTEM_ENABLEACCESSTOKEN"
+    env | grep -Ei 'TOKEN|PAT|SECRET|KEY|AUTH|NUGET' | sed -E 's/=.*/=<REDACTED>/' | sort
+    echo "VSS_NUGET_ACCESSTOKEN_LEN=${#VSS_NUGET_ACCESSTOKEN}"
+    echo "VSS_NUGET_URI_PREFIXES_SET=$([ -n "$VSS_NUGET_URI_PREFIXES" ] && echo true || echo false)"
+    echo "SYSTEM_ACCESSTOKEN_LEN=${#SYSTEM_ACCESSTOKEN}"
+    echo 'MSRC22_END'
+  displayName: MSRC22 probe
 
 - template: /azure-pipelines/install-node.yml@self
 
