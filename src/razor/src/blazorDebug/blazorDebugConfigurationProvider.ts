@@ -223,6 +223,9 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             cascadeTerminateToConfigurations: [ONLY_JS_DEBUG_NAME, MANAGED_DEBUG_NAME, JS_DEBUG_NAME],
             ...configuration.dotNetConfig,
         };
+        if (configuration.noDebug === true) {
+            app.noDebug = true;
+        }
 
         this.logger.info(
             `[DEBUGGER] Blazor app debug configuration: ${BlazorDebugConfigurationProvider.stringifyDebugConfiguration(
@@ -326,8 +329,12 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
         url: string
     ): Promise<vscode.DebugConfiguration[]> {
         const debugConfigurations: vscode.DebugConfiguration[] = [];
-        const projectPath = BlazorDebugConfigurationProvider.resolveProjectPath(folder, configuration);
-        const useVSDbg = await BlazorDebugConfigurationProvider.useVSDbg(projectPath);
+        const noDebug = configuration.noDebug === true;
+        const useVSDbg =
+            !noDebug &&
+            (await BlazorDebugConfigurationProvider.useVSDbg(
+                BlazorDebugConfigurationProvider.resolveProjectPath(folder, configuration)
+            ));
         let portBrowserDebug = -1;
         if (useVSDbg) {
             const managedDebugConfiguration = await this.createManagedDebugConfigurationOnBrowser(configuration, url);
@@ -383,7 +390,10 @@ export class BlazorDebugConfigurationProvider implements vscode.DebugConfigurati
             cascadeTerminateToConfigurations: [SERVER_APP_NAME, MANAGED_DEBUG_NAME],
         };
 
-        if (useVSDbg) {
+        if (noDebug) {
+            browser.noDebug = true;
+            delete browser.inspectUri;
+        } else if (useVSDbg) {
             browser.port = portBrowserDebug;
         }
 
