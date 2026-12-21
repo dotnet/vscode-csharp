@@ -7,6 +7,7 @@ import * as vscode from 'vscode';
 import * as languageClient from 'vscode-languageclient';
 import { RoslynLanguageServer } from '../server/roslynLanguageServer';
 import { RunTestsParams, RunTestsPartialResult, RunTestsRequest, TestProgress } from '../server/roslynProtocol';
+import { changeRanges } from './changeRanges';
 import { getRunSettings } from './runSettings';
 import { UriConverter } from '../utils/uriConverter';
 import { showErrorMessage } from '../../shared/observers/utils/showMessage';
@@ -26,8 +27,10 @@ export function registerUnitTestingCommands(context: vscode.ExtensionContext, la
     context.subscriptions.push(
         // We don't use registerTextEditorCommand because it is required to run synchronously and is not awaitable.
         // See https://github.com/microsoft/vscode/issues/16814 for more info.
-        vscode.commands.registerCommand('dotnet.test.runTestsInContext', async (): Promise<TestProgress | undefined> =>
-            runTestsInContext(false, languageServer, dotnetTestChannel)
+        vscode.commands.registerCommand(
+            'dotnet.test.runTestsInContext',
+            async (options?: { pickChange?: boolean }): Promise<TestProgress | undefined> =>
+                runTestsInContext(false, languageServer, dotnetTestChannel, options?.pickChange === true)
         )
     );
 
@@ -42,16 +45,58 @@ export function registerUnitTestingCommands(context: vscode.ExtensionContext, la
 async function runTestsInContext(
     debug: boolean,
     languageServer: RoslynLanguageServer,
-    dotnetTestChannel: vscode.OutputChannel
+    dotnetTestChannel: vscode.OutputChannel,
+    pickChange = false
 ): Promise<TestProgress | undefined> {
     const activeEditor = vscode.window.activeTextEditor;
     if (!activeEditor) {
         throw new Error('No active editor');
     }
-    const contextRange: languageClient.Range = {
+    let contextRange: languageClient.Range = {
         start: activeEditor.selection.active,
         end: activeEditor.selection.active,
     };
+    if (pickChange) {
+        const { document } = activeEditor;
+        const { uri, version } = document;
+        if (uri.scheme !== 'file' || document.isDirty || !vscode.workspace.isTrusted) {
+            return;
+        }
+        interface GitExtension {
+            getAPI(version: 1): {
+                getRepository(uri: vscode.Uri): { diffWithHEAD(path: string): Promise<string> } | null;
+            };
+        }
+        const git = await vscode.extensions.getExtension<GitExtension>('vscode.git')?.activate();
+        const repository = git?.getAPI(1).getRepository(uri);
+        if (!repository) {
+            void vscode.window.showInformationMessage(vscode.l10n.t('Open a C# file in a Git repository.'));
+            return;
+        }
+        const { patchCoordinates } = await import('@mattbusel/throng-review/coordinates');
+        const ranges = changeRanges(patchCoordinates(await repository.diffWithHEAD(uri.fsPath)));
+        if (document.version !== version || activeEditor !== vscode.window.activeTextEditor) {
+            return;
+        }
+        const items = ranges
+            .filter(({ last }) => last < document.lineCount)
+            .map(({ first, last }) => ({
+                label: vscode.l10n.t('Lines {0} to {1}', first + 1, last + 1),
+                description: document.lineAt(first).text.trim(),
+                range: { start: document.lineAt(first).range.start, end: document.lineAt(last).range.end },
+            }));
+        if (!items.length) {
+            void vscode.window.showInformationMessage(vscode.l10n.t('No added or modified lines since HEAD.'));
+            return;
+        }
+        const change = await vscode.window.showQuickPick(items, {
+            placeHolder: vscode.l10n.t('Run tests in the selected changed range'),
+        });
+        if (!change || document.version !== version || activeEditor !== vscode.window.activeTextEditor) {
+            return;
+        }
+        contextRange = change.range;
+    }
     const textDocument: languageClient.TextDocumentIdentifier = languageClient.TextDocumentIdentifier.create(
         UriConverter.serialize(activeEditor.document.uri)
     );
