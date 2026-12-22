@@ -14,6 +14,7 @@ import {
     findRangeOfString,
     getCodeLensesAsync,
     openFileInWorkspaceAsync,
+    restoreWorkspaceSettingsAsync,
 } from './integrationHelpers';
 import { TestProgress } from '../../../src/lsptoolshost/server/roslynProtocol';
 
@@ -31,6 +32,7 @@ describeIfCSharp(`Unit Testing Tests`, () => {
     });
 
     afterAll(async () => {
+        await restoreWorkspaceSettingsAsync(['dotnet.unitTests.runSettingsPath']);
         await testAssetWorkspace.cleanupWorkspace();
     });
 

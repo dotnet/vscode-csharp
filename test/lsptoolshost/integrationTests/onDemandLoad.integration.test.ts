@@ -5,7 +5,7 @@
 
 import * as vscode from 'vscode';
 import * as path from 'path';
-import { afterEach, beforeAll, expect, test } from '@jest/globals';
+import { afterAll, afterEach, beforeAll, expect, test } from '@jest/globals';
 import { CancellationToken } from 'vscode-languageclient';
 import { CSharpExtensionExports } from '../../../src/csharpExtensionExports';
 import {
@@ -14,10 +14,11 @@ import {
     WorkspaceDebugConfigurationRequest,
 } from '../../../src/lsptoolshost/server/roslynProtocol';
 import {
-    activateCSharpExtension,
     closeAllEditorsAsync,
     describeIfCSharp,
     getFilePath,
+    resetCSharpTestWorkspace,
+    restartLanguageServer,
     waitForAllAsyncOperationsAsync,
     waitForExpectedResult,
 } from './integrationHelpers';
@@ -40,13 +41,19 @@ describeIfCSharp('On-demand project loading', () => {
             .update('projects.loadOnDemand', originalLoadOnDemand, vscode.ConfigurationTarget.Workspace);
     });
 
+    afterAll(async () => {
+        // Restart so that later suites see only the default solution.
+        await restartLanguageServer();
+    });
+
     test('Loads a project outside the default solution on request when on-demand loading is enabled', async () => {
         await closeAllEditorsAsync();
         await vscode.workspace
             .getConfiguration('dotnet')
             .update('projects.loadOnDemand', true, vscode.ConfigurationTarget.Workspace);
 
-        const exports = await activateCSharpExtension();
+        // The setting is read at startup, and each test needs a server without the on-demand project loaded.
+        const exports = await resetCSharpTestWorkspace();
         await waitForAllAsyncOperationsAsync(exports);
 
         const solutionProjects = testAssetWorkspace.projects
@@ -77,7 +84,8 @@ describeIfCSharp('On-demand project loading', () => {
             .getConfiguration('dotnet')
             .update('projects.loadOnDemand', false, vscode.ConfigurationTarget.Workspace);
 
-        const exports = await activateCSharpExtension();
+        // The setting is read at startup, and each test needs a server without the on-demand project loaded.
+        const exports = await resetCSharpTestWorkspace();
         await waitForAllAsyncOperationsAsync(exports);
 
         const expectedProjects = testAssetWorkspace.projects

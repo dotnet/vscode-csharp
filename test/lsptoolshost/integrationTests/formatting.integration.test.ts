@@ -7,13 +7,15 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import testAssetWorkspace from './testAssets/testAssetWorkspace';
 import {
+    activateCSharpExtension,
     ensureCSharpExtensionActivated,
     closeAllEditorsAsync,
     expectText,
+    getCSharpExtension,
     openFileInWorkspaceAsync,
-    resetCSharpTestWorkspace,
     revertActiveFile,
     usingDevKit,
+    waitForServerOperationsAsync,
 } from './integrationHelpers';
 import { describe, beforeAll, beforeEach, afterAll, test, afterEach, expect } from '@jest/globals';
 import { formatDocumentAsync, formatOnTypeAsync, formatRangeAsync } from './formattingTestHelpers';
@@ -38,9 +40,10 @@ describe(`Formatting Tests`, () => {
 
     afterAll(async () => {
         try {
-            await testAssetWorkspace.cleanupWorkspace();
-        } finally {
             await setOrganizeImportsOnFormat(originalOrganizeImportsOnFormat);
+            await waitForServerOperationsAsync(getCSharpExtension().exports, ['LanguageServer']);
+        } finally {
+            await testAssetWorkspace.cleanupWorkspace();
         }
     });
 
@@ -177,8 +180,8 @@ describe(`Formatting Tests`, () => {
 
     async function prepareFormattingWorkspace(organizeImports: boolean) {
         await setOrganizeImportsOnFormat(organizeImports);
-        // Keep one reset per configuration group until configuration changes have an explicit completion barrier.
-        const extension = await resetCSharpTestWorkspace();
+        // Activation waits for the server to process the setting change, so the server does not restart.
+        const extension = await activateCSharpExtension();
         serverProcessId = extension.languageServerProcessId();
         if (!usingDevKit()) {
             expect(serverProcessId).toBeDefined();
