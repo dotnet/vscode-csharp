@@ -54,6 +54,7 @@ import { getServerPath } from '../activate';
 import { UriConverter } from '../utils/uriConverter';
 import { ProjectContextFeature } from '../projectContext/projectContextFeature';
 import { HoverFeature } from '../hover/hoverFeature';
+import { CollapsibleExceptions } from '../hover/collapsibleExceptions';
 
 // Flag indicating if C# Devkit was installed the last time we activated.
 // Used to determine if we need to restart the server on extension changes.
@@ -292,6 +293,7 @@ export class RoslynLanguageServer {
 
         const documentSelector = languageServerOptions.documentSelector;
         let server: RoslynLanguageServer | undefined = undefined;
+        const collapsibleExceptions = new CollapsibleExceptions(context);
 
         // Options to control the language client
         const clientOptions: LanguageClientOptions = {
@@ -319,6 +321,9 @@ export class RoslynLanguageServer {
                         RoslynLanguageServer.tryAddProjectContext(param, server);
                     }
                     return next(type, param, token);
+                },
+                async provideHover(document, position, token, next) {
+                    return collapsibleExceptions.apply(await next(document, position, token), document, position);
                 },
                 workspace: {
                     configuration: (params) => readConfigurations(params),
