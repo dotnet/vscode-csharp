@@ -4,7 +4,7 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.19.x
-* Update Roslyn to 5.16.0-1.26622.5 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+* Update Roslyn to 5.16.0-1.26622.5 (PR: [#10066](https://github.com/dotnet/vscode-csharp/pull/10066))
   * Preserve compiler response-file options when loading projects from cache (PR: [#86947](https://github.com/dotnet/roslyn/pull/86947))
   * Report ref-safety errors for references that escape from `foreach` loops and collection spreads (PR: [#86849](https://github.com/dotnet/roslyn/pull/86849))
   * Resolve SDK analyzer settings per target framework when loading multi-targeted projects from cache (PR: [#86743](https://github.com/dotnet/roslyn/pull/86743))
