@@ -4,7 +4,7 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.19.x
-* Update Roslyn to 5.16.0-1.26623.1 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+* Update Roslyn to 5.16.0-1.26623.1 (PR: [#10069](https://github.com/dotnet/vscode-csharp/pull/10069))
   * Report CS9404 for record properties that return restricted types and cannot be printed (PR: [#86942](https://github.com/dotnet/roslyn/pull/86942))
   * Report ref-safety errors for `foreach` loops and collection spreads that let references escape (PR: [#86849](https://github.com/dotnet/roslyn/pull/86849))
   * Restore SDK analyzers and analyzer configuration for each target framework when loading multi-targeted project caches (PR: [#86743](https://github.com/dotnet/roslyn/pull/86743))
