@@ -4,8 +4,11 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.19.x
+* Fix Run Without Debugging for Blazor WebAssembly launches so it no longer starts the debugger (PR: [#10057](https://github.com/dotnet/vscode-csharp/pull/10057))
 
 # 11.17.x
+* Fix duplicate build diagnostics in the Problems panel when a file is opened after a build (PR: [#10045](https://github.com/dotnet/vscode-csharp/pull/10045))
+* Fix Copilot .NET plugin setup when another window registers the plugin marketplace first, and report older Copilot CLI versions as incompatible (PR: [#10028](https://github.com/dotnet/vscode-csharp/pull/10028))
 * Update Roslyn to 5.15.0-1.26615.14 (PR: [#10051](https://github.com/dotnet/vscode-csharp/pull/10051))
   * Only treat `[` as an enum member start when it can begin an attribute list (PR: [#86688](https://github.com/dotnet/roslyn/pull/86688))
 * Update Roslyn to 5.15.0-1.26614.17 (PR: [#10047](https://github.com/dotnet/vscode-csharp/pull/10047))
