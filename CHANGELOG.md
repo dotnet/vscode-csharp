@@ -4,6 +4,11 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.19.x
+* Update Roslyn to 5.16.0-1.26627.2 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+  * Extract method name from a method group rather that require callers to pass it separately (PR: [#86922](https://github.com/dotnet/roslyn/pull/86922))
+  * Handle actual invocations used by foreach and spreads in ref safety analysis (PR: [#86849](https://github.com/dotnet/roslyn/pull/86849))
+  * ProjectData: resolve shared-block SDK analyzer sections per target framework (PR: [#86743](https://github.com/dotnet/roslyn/pull/86743))
+  * Compare the build host's own path when deciding whether to relaunch it (PR: [#86705](https://github.com/dotnet/roslyn/pull/86705))
 
 # 11.17.x
 * Update Roslyn to 5.15.0-1.26615.14 (PR: [#10051](https://github.com/dotnet/vscode-csharp/pull/10051))
