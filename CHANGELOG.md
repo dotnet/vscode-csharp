@@ -4,6 +4,12 @@
 - Debug from .csproj and .sln [#5876](https://github.com/dotnet/vscode-csharp/issues/5876)
 
 # 11.19.x
+* Update Roslyn to 5.16.0-1.26627.2 (PR: [#](https://github.com/dotnet/vscode-csharp/pull/))
+  * Fix false missing-member diagnostics for wrapped method groups (PR: [#86922](https://github.com/dotnet/roslyn/pull/86922))
+  * Apply ref safety checks to the actual invocations used by `foreach` and collection spreads (PR: [#86849](https://github.com/dotnet/roslyn/pull/86849))
+  * Resolve shared SDK analyzer sections per target framework in ProjectData caches (PR: [#86743](https://github.com/dotnet/roslyn/pull/86743))
+  * Ignore relative ProjectData cache directory overrides when locating language server caches (PR: [#86792](https://github.com/dotnet/roslyn/pull/86792))
+  * Reuse build hosts only when their paths and .NET environments match (PR: [#86705](https://github.com/dotnet/roslyn/pull/86705))
 
 # 11.17.x
 * Update Roslyn to 5.15.0-1.26615.14 (PR: [#10051](https://github.com/dotnet/vscode-csharp/pull/10051))
